@@ -1,0 +1,6 @@
+{
+  "name": "ThingBot HG-1 Thực Chiến — FANROC Robotics THCS",
+  "description": "Xưởng CAD 3D, đấu trường mô phỏng FANROC 2026-2027, điều khiển PS2, kiểm tra 24 mục và cố vấn chế tạo robot ThingBot HG-1.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
