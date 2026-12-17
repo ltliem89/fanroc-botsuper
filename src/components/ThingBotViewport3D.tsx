@@ -3,7 +3,12 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createProceduralTextures } from '../three/textures';
-import { createThingBotHG1, type RobotRigState } from '../three/robotHG1';
+import {
+  createThingBotHG1,
+  S4_FLAG_ANGLES_DEG,
+  S5_HOOK_ANGLES_DEG,
+  type RobotRigState,
+} from '../three/robotHG1';
 import {
   createFanrocArena,
   type BallColor,
@@ -42,11 +47,14 @@ export interface LiveTelemetry {
   isDriving: boolean;
   fps: number;
   carriedBalls: BallColor[];
+  hopperJammed: boolean;
   s1TiltStep: number;
-  s4FlagExtended: boolean;
+  s4FlagStep: number;
   hasFlagLoaded: boolean;
-  s5HookEngaged: boolean;
+  s5HookStep: number;
+  hookLatchedOnBar: boolean;
   m4WinchSpool: number;
+  robotReachMm: number;
   nearestMountainGapMm: number | null;
   score: MatchScoreSnapshot;
   lastAlert: string | null;
@@ -90,6 +98,7 @@ const DEFAULT_SCORE: MatchScoreSnapshot = {
 const _camTargetPos = new THREE.Vector3();
 const _camTargetLook = new THREE.Vector3();
 const _rayMouse = new THREE.Vector2();
+const _hookLocal = new THREE.Vector3();
 const _hookWorld = new THREE.Vector3();
 const _barVec = new THREE.Vector3();
 const _ptVec = new THREE.Vector3();
@@ -140,7 +149,7 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
     const container = mountRef.current;
     if (!container) return;
 
-    // 1. Software WebGL detection via GPU renderer string
+    // 1. Software WebGL detection
     const isSoftwareGl = (() => {
       try {
         const probe = document.createElement('canvas').getContext('webgl2');
@@ -161,7 +170,7 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = 1.16;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -188,7 +197,7 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
     canvas.addEventListener('webglcontextlost', onContextLost);
     canvas.addEventListener('webglcontextrestored', onContextRestored);
 
-    // 2. Scene, Fog & Studio Environment (RoomEnvironment)
+    // 2. Scene, Fog & Environment
     const cadBgColor = new THREE.Color(0x0b0f14);
     const arenaBgColor = new THREE.Color(0x161e29);
     const scene = new THREE.Scene();
@@ -200,7 +209,7 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
     scene.environment = envTex;
     pmremGenerator.dispose();
 
-    // 3. Camera & Full-Freedom OrbitControls (1-finger orbit, 2-finger zoom/pan, scroll zoom)
+    // 3. Camera & Full-Freedom OrbitControls
     const camera = new THREE.PerspectiveCamera(
       44,
       (container.clientWidth || window.innerWidth) /
@@ -208,7 +217,7 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
       0.04,
       35
     );
-    camera.position.set(0.62, 0.56, 0.72);
+    camera.position.set(0.62, 0.54, 0.72);
 
     const controls = new OrbitControls(camera, canvas);
     controls.enableRotate = true;
@@ -226,7 +235,7 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
       ONE: THREE.TOUCH.ROTATE,
       TWO: THREE.TOUCH.DOLLY_PAN,
     };
-    controls.target.set(0, 0.22, 0);
+    controls.target.set(0, 0.25, 0);
 
     controls.addEventListener('start', () => {
       cameraTransitionActiveRef.current = false;
@@ -234,7 +243,7 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
     });
 
     // 4. Three-Point Competition Hall Lighting Rig
-    const hemiLight = new THREE.HemisphereLight(0xeef6ff, 0x334155, 1.05);
+    const hemiLight = new THREE.HemisphereLight(0xeef6ff, 0x334155, 1.08);
     scene.add(hemiLight);
 
     const keyLight = new THREE.DirectionalLight(0xfff5e4, 2.35);
@@ -251,11 +260,11 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
     keyLight.shadow.normalBias = 0.015;
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x93c5fd, 1.05);
+    const rimLight = new THREE.DirectionalLight(0x93c5fd, 1.08);
     rimLight.position.set(-2.5, 2.6, -2.5);
     scene.add(rimLight);
 
-    // 5. Procedural Textures, Pedestal, Contact Shadow, Robot & Arena (built ONCE)
+    // 5. Procedural Textures, Pedestal, Contact Shadow, Robot & Arena
     const textures = createProceduralTextures(renderer.capabilities.getMaxAnisotropy());
 
     const cadStudioGroup = new THREE.Group();
@@ -303,18 +312,22 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
     const arena = createFanrocArena(textures, isSoftwareGl);
     scene.add(arena.root);
 
+    const initIsArena = modeRef.current === 'arena';
+    arena.root.visible = initIsArena;
+    cadStudioGroup.visible = !initIsArena;
+    robot.updateKinematics(cadRigRef.current, 0.016);
+
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
     }
 
-    // 6. Subsystem Raycasting in CAD + Focus Retention on Click
+    // 6. Subsystem Raycasting & Focus Retention
     const raycaster = new THREE.Raycaster();
     raycaster.layers.set(1);
 
     let pointerDownPos = { x: 0, y: 0 };
     const onPointerDown = (e: PointerEvent) => {
       pointerDownPos = { x: e.clientX, y: e.clientY };
-      // Ensure canvas gets keyboard focus smoothly without scrolling
       canvas.focus({ preventScroll: true });
     };
     const onPointerUp = (e: PointerEvent) => {
@@ -336,7 +349,7 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
     canvas.addEventListener('pointerdown', onPointerDown);
     canvas.addEventListener('pointerup', onPointerUp);
 
-    // 7. Continuous Keyboard Input (W/A/S/D + Arrows + Mechanisms)
+    // 7. Continuous Keyboard Input (Non-overlapping Section 7 Keymap)
     const keys: Record<string, boolean> = {};
     const onKeyDown = (e: KeyboardEvent) => {
       if (
@@ -354,16 +367,22 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
           e.code === 'Space')
       ) {
         e.preventDefault();
+        if (document.activeElement instanceof HTMLButtonElement) {
+          document.activeElement.blur();
+        }
       }
       keys[e.code] = true;
 
       if (modeRef.current === 'arena' && !e.repeat) {
-        if (e.code === 'Digit1') actionQueueRef.current.push('s1_up');
-        if (e.code === 'Digit2') actionQueueRef.current.push('s1_down');
-        if (e.code === 'KeyI') actionQueueRef.current.push('s4_toggle');
-        if (e.code === 'KeyL') actionQueueRef.current.push('s2_plant');
-        if (e.code === 'KeyO') actionQueueRef.current.push('s5_toggle');
-        if (e.code === 'KeyB') actionQueueRef.current.push('safe_retract');
+        if (e.code === 'Digit1') actionQueueRef.current.push('s1_down'); // toward Thu gọn
+        if (e.code === 'Digit2') actionQueueRef.current.push('s1_up');   // step R3 -> R2 -> Fire -> R1
+        if (e.code === 'KeyK') actionQueueRef.current.push('gate_pulse');
+        if (e.code === 'KeyB') actionQueueRef.current.push('shake_balls');
+        if (e.code === 'Digit3') actionQueueRef.current.push('s4_extend');
+        if (e.code === 'Digit4') actionQueueRef.current.push('s4_retract');
+        if (e.code === 'KeyN') actionQueueRef.current.push('s2_plant');
+        if (e.code === 'Digit5') actionQueueRef.current.push('s5_up');
+        if (e.code === 'Digit6') actionQueueRef.current.push('s5_down');
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -391,8 +410,16 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
       s1TiltStep: 0,
       s2ClampOpen: 0,
       s3GateOpen: 0,
-      s4FlagExtend: 0,
-      s5HookEngaged: 0,
+      gatePulseTimer: 0,
+      settleWaitTimer: 0,
+      shakeTimer: 0,
+      hopperJammed: false,
+      s4FlagStep: 0,
+      s5HookStep: 0,
+      hookLatchedOnBar: false,
+      hookBarIdx: -1,
+      hookBarT: 0,
+      hookWorldPos: new THREE.Vector3(),
       m3Spin: 0,
       m4WinchSpool: 0,
       hasFlagLoaded: true,
@@ -417,7 +444,7 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
 
     const setAlert = (msg: string) => {
       sim.lastAlert = msg;
-      sim.alertTimer = 2.6;
+      sim.alertTimer = 2.8;
     };
 
     const resetRobotToStart = () => {
@@ -430,8 +457,15 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
       sim.s1TiltStep = 0;
       sim.s2ClampOpen = 0;
       sim.s3GateOpen = 0;
-      sim.s4FlagExtend = 0;
-      sim.s5HookEngaged = 0;
+      sim.gatePulseTimer = 0;
+      sim.settleWaitTimer = 0;
+      sim.shakeTimer = 0;
+      sim.hopperJammed = false;
+      sim.s4FlagStep = 0;
+      sim.s5HookStep = 0;
+      sim.hookLatchedOnBar = false;
+      sim.hookBarIdx = -1;
+      sim.hookBarT = 0;
       sim.m3Spin = 0;
       sim.m4WinchSpool = 0;
       sim.hasFlagLoaded = true;
@@ -467,7 +501,7 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
       },
     };
 
-    // 9. ResizeObserver for accurate viewport fitting (including fullscreen)
+    // 9. ResizeObserver
     const onResize = () => {
       const w = container.clientWidth || window.innerWidth;
       const h = container.clientHeight || window.innerHeight;
@@ -498,10 +532,10 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
         if (disposed) return;
         const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
         if (state === gl.UNSIGNALED) {
-          frameId = window.setTimeout(poll, 5);
+          frameId = window.setTimeout(poll, 4);
         } else {
           if (sync) gl.deleteSync(sync);
-          frameId = window.setTimeout(cb, 80);
+          frameId = window.setTimeout(cb, 16);
         }
       };
       frameId = window.setTimeout(poll, 5);
@@ -511,14 +545,12 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
       const preset = cameraPresetRef.current;
 
       if (isArena && (preset === 'chase' || preset === 'precision')) {
-        // 1. Always translate camera & OrbitControls target with robot movement so user orbit/zoom is NEVER overridden
         _curRobotPos.set(sim.x, sim.y, sim.z);
         _deltaRobotPos.subVectors(_curRobotPos, _prevRobotPos);
         camera.position.add(_deltaRobotPos);
         controls.target.add(_deltaRobotPos);
         _prevRobotPos.copy(_curRobotPos);
 
-        // 2. If user hasn't manually orbited in Chase mode, gently turn camera along robot yaw delta
         const yawDelta = sim.yaw - prevYaw;
         if (!userOrbitedRef.current && !cameraTransitionActiveRef.current && preset === 'chase' && Math.abs(yawDelta) > 1e-5) {
           _camRelOffset.subVectors(camera.position, controls.target);
@@ -530,49 +562,45 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
       }
       prevYaw = sim.yaw;
 
-      // 3. Only run scripted interpolation during a preset switch or 'R' reset
       if (!cameraTransitionActiveRef.current) return;
 
       if (!isArena) {
         if (preset === 'intake') {
-          _camTargetPos.set(0.38, 0.25, 0.4);
+          _camTargetPos.set(0.38, 0.26, 0.42);
           _camTargetLook.set(0, 0.09, 0.04);
         } else if (preset === 'hopper') {
-          _camTargetPos.set(-0.42, 0.34, 0.42);
+          _camTargetPos.set(0.42, 0.34, 0.44);
           _camTargetLook.set(0, 0.17, 0.08);
         } else if (preset === 'flagArm') {
-          _camTargetPos.set(0.48, 0.34, 0.36);
-          _camTargetLook.set(0.12, 0.2, 0.08);
+          _camTargetPos.set(-0.48, 0.46, 0.38);
+          _camTargetLook.set(-0.12, 0.36, 0.12);
         } else if (preset === 'climber') {
-          _camTargetPos.set(0.46, 0.54, -0.46);
-          _camTargetLook.set(0, 0.42, -0.08);
+          _camTargetPos.set(0.48, 0.56, -0.46);
+          _camTargetLook.set(0, 0.42, -0.06);
         } else {
-          _camTargetPos.set(0.62, 0.54, 0.72);
-          _camTargetLook.set(0, 0.25, 0);
+          _camTargetPos.set(-0.62, 0.54, 0.72);
+          _camTargetLook.set(0, 0.26, 0);
         }
       } else {
         const sinY = Math.sin(sim.yaw);
         const cosY = Math.cos(sim.yaw);
         if (preset === 'chase') {
-          // Pulled back & elevated so arena ahead is wide open and robot sits small at lower frame
           _camTargetPos.set(sim.x - sinY * 1.18, sim.y + 0.82, sim.z - cosY * 1.18);
           _camTargetLook.set(sim.x + sinY * 0.42, sim.y + 0.14, sim.z + cosY * 0.42);
         } else if (preset === 'precision') {
-          // Pulled back slightly from nose so roller, balls ahead, and mountain tier are all visible
           _camTargetPos.set(
-            sim.x - sinY * 0.72 + cosY * 0.28,
-            sim.y + 0.52,
-            sim.z - cosY * 0.72 - sinY * 0.28
+            sim.x - sinY * 0.74 - cosY * 0.28,
+            sim.y + 0.5,
+            sim.z - cosY * 0.74 + sinY * 0.28
           );
           _camTargetLook.set(sim.x + sinY * 0.28, sim.y + 0.1, sim.z + cosY * 0.28);
         } else {
-          // Toàn sân: sees entire 2.4x2.4m arena with comfortable margin
-          _camTargetPos.set(0, 2.85, 2.38);
-          _camTargetLook.set(0, 0.02, 0.06);
+          _camTargetPos.set(0, 3.65, 3.15);
+          _camTargetLook.set(0, 0.0, 0.08);
         }
       }
 
-      const alpha = 1 - Math.exp(-8 * dt);
+      const alpha = isSoftwareGl ? 1 : 1 - Math.exp(-8 * dt);
       camera.position.lerp(_camTargetPos, alpha);
       controls.target.lerp(_camTargetLook, alpha);
 
@@ -603,7 +631,6 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
       arena.root.visible = isArena;
       cadStudioGroup.visible = !isArena;
 
-      // Update scene background/fog to match mode
       const targetBg = isArena ? arenaBgColor : cadBgColor;
       (scene.background as THREE.Color).copy(targetBg);
       (scene.fog as THREE.FogExp2).color.copy(targetBg);
@@ -615,6 +642,7 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
       }
 
       let isDrivingNow = false;
+      let reachMm = 265;
 
       if (!isArena) {
         robot.root.position.set(0, 0, 0);
@@ -656,13 +684,23 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
           }
         }
 
+        const sinY = Math.sin(sim.yaw);
+        const cosY = Math.cos(sim.yaw);
+
         while (actionQueueRef.current.length > 0) {
           const act = actionQueueRef.current.shift()!;
           if (act === 's1_up') {
-            sim.s1TiltStep = Math.min(4, sim.s1TiltStep + 1);
+            if (sim.s4FlagStep >= 3) {
+              setAlert('Khóa liên động: Thu tay cờ (4) trước khi hạ máng S1!');
+            } else {
+              sim.s1TiltStep = Math.min(4, sim.s1TiltStep + 1);
+            }
           } else if (act === 's1_down') {
             if (sim.s1TiltStep === 1 && sim.s3GateOpen > 0.3) {
               sim.s3GateOpen = 0;
+            }
+            if (sim.settleWaitTimer > 0 && sim.s1TiltStep >= 1) {
+              setAlert('Lưu ý: Chờ lắng 0,8–1,0s rồi lùi thẳng 60–80 mm trước khi nâng máng!');
             }
             sim.s1TiltStep = Math.max(0, sim.s1TiltStep - 1);
           } else if (act.startsWith('s1_step_')) {
@@ -671,42 +709,79 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
               if (step === 0) sim.s3GateOpen = 0;
               sim.s1TiltStep = step;
             }
-          } else if (act === 's4_toggle') {
-            sim.s4FlagExtend = sim.s4FlagExtend > 0.5 ? 0 : 1;
-          } else if (act === 's5_toggle') {
-            sim.s5HookEngaged = sim.s5HookEngaged > 0.5 ? 0 : 1;
+          } else if (act === 'gate_pulse') {
+            if (sim.s1TiltStep === 0) {
+              setAlert('Chọn nấc máng S1 (phím 2: R3 / R2 / Cháy / R1) trước khi bấm K xả bóng!');
+            } else if (sim.hopperJammed) {
+              setAlert('Bóng bắc cầu ở cổ phễu 96 mm! Bấm B để lắc bóng nhả kẹt.');
+            } else {
+              sim.gatePulseTimer = 0.25;
+            }
+          } else if (act === 'shake_balls') {
+            sim.shakeTimer = 0.24;
+            if (sim.hopperJammed) {
+              sim.hopperJammed = false;
+              setAlert('Đã lắc bóng (B): Phá bắc cầu cổ phễu 96 mm thành công!');
+            } else {
+              setAlert('Lắc khay bóng (B): Dồn bóng về phễu 96 mm.');
+            }
+          } else if (act === 's4_extend') {
+            if (sim.s1TiltStep > 0) {
+              setAlert('Khóa liên động: Thu máng S1 (phím 1) trước khi vươn tay cờ!');
+            } else {
+              sim.s4FlagStep = Math.min(4, sim.s4FlagStep + 1);
+            }
+          } else if (act === 's4_retract') {
+            sim.s4FlagStep = Math.max(0, sim.s4FlagStep - 1);
           } else if (act === 's2_plant') {
-            if (sim.hasFlagLoaded && sim.s4FlagExtend > 0.5) {
-              const sinY = Math.sin(sim.yaw);
-              const cosY = Math.cos(sim.yaw);
-              const tipX = sim.x + sinY * 0.34 + cosY * 0.125;
-              const tipZ = sim.z + cosY * 0.34 - sinY * 0.125;
-              const tipY = sim.y + 0.13;
+            if (sim.hasFlagLoaded && sim.s4FlagStep >= 3) {
+              // Exact right-side flag tip world coordinate (lx=-0.130, pivot Y65 Z375, L=0.282, vertical clamp)
+              const flagDeg = S4_FLAG_ANGLES_DEG[sim.s4FlagStep] ?? 10.2;
+              const flagRad = THREE.MathUtils.degToRad(flagDeg);
+              const tipLocalZ = 0.0675 + 0.282 * Math.cos(flagRad);
+              const tipLocalY = 0.375 + 0.282 * Math.sin(flagRad) - 0.072;
+              const tipLocalX = -0.13;
+              const tipX = sim.x + tipLocalX * cosY + tipLocalZ * sinY;
+              const tipZ = sim.z - tipLocalX * sinY + tipLocalZ * cosY;
+              const tipY = sim.y + tipLocalY;
               if (arena.tryPlantFlagOnNearestMountain(tipX, tipY, tipZ)) {
                 sim.hasFlagLoaded = false;
                 sim.s2ClampOpen = 1;
-                setAlert('Cắm cờ thành công vào lỗ Ø45 mm!');
+                setAlert('Cắm cờ chân côn Ø34 vào lỗ Ø45 thành công (+20/+40đ)!');
               } else {
-                setAlert('Chưa tới tâm đỉnh núi — tiến mũi và vươn tay cờ S4!');
+                setAlert('Chưa trúng tâm lỗ Ø45 — căn vạch ngắm bên phải & tiến tới CẮM (10,2°)!');
               }
             } else if (!sim.hasFlagLoaded) {
               sim.hasFlagLoaded = true;
               sim.s2ClampOpen = 0;
               setAlert('Đã nạp lại cờ dự phòng vào kẹp S2.');
             } else {
-              sim.s2ClampOpen = sim.s2ClampOpen > 0.5 ? 0 : 1;
+              setAlert('Hạ tay cờ về TRƯỚC CẮM / CẮM (phím 3) trước khi mở kẹp N!');
+            }
+          } else if (act === 's5_up') {
+            sim.s5HookStep = Math.min(3, sim.s5HookStep + 1);
+          } else if (act === 's5_down') {
+            if (sim.s5HookStep === 2 && sim.hookLatchedOnBar) {
+              // Retracting S5 fork from ĐẶT -> RÚT leaves detachable saddle hook perched on ladder bar!
+              sim.s5HookStep = 1;
+              setAlert('S5 đã RÚT chạng ba: Móc yên ngựa nằm trên xà, giữ T để tời nâng 70–84 mm!');
+            } else if (sim.y < 0.015 && sim.m4WinchSpool < 0.05) {
+              sim.s5HookStep = Math.max(0, sim.s5HookStep - 1);
+              if (sim.s5HookStep === 0) sim.hookLatchedOnBar = false;
+            } else {
+              sim.s5HookStep = Math.max(1, sim.s5HookStep - 1);
             }
           } else if (act === 'safe_retract') {
-            // Section 7 rule: close S3 gate FIRST, then retract S1 chute
             sim.s3GateOpen = 0;
+            sim.gatePulseTimer = 0;
             sim.s1TiltStep = 0;
-            if (sim.hasFlagLoaded) sim.s4FlagExtend = 0;
+            if (sim.hasFlagLoaded) sim.s4FlagStep = 0;
             sim.m3Spin = 0;
-            setAlert('Thu gọn (B): Đã đóng cửa S3 trước rồi thu máng S1 & tay cờ.');
+            setAlert('Thu an toàn: Đã đóng cửa S3, thu máng S1, thu tay cờ & dừng M3.');
           }
         }
 
-        // Continuous Held-Key Driving Input (WASD + Arrow keys)
+        // Continuous Held-Key Driving Input (WASD + Arrows)
         const vIn = virtualInputRef.current;
         let throttle = vIn.throttle;
         let turn = vIn.turn;
@@ -719,15 +794,15 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
 
         isDrivingNow = Math.abs(throttle) > 0.05 || Math.abs(turn) > 0.05;
 
+        // Real HG-1 operating speed: normal 0.52 m/s (0.45..0.55), slow Shift 0.30 m/s (0.25..0.40)
         const slowMode = vIn.slowMode || Boolean(keys['ShiftLeft'] || keys['ShiftRight']);
-        const maxLinSpeed = slowMode ? 0.3 : 0.78;
-        const maxYawSpeed = slowMode ? 0.95 : 2.15;
+        const maxLinSpeed = slowMode ? 0.3 : 0.52;
+        const maxYawSpeed = slowMode ? 0.78 : 1.85;
 
-        // Smooth exponential acceleration & deceleration
         const targetLinVel = throttle * maxLinSpeed;
         const targetAngVel = turn * maxYawSpeed;
-        const linLambda = Math.abs(throttle) > 0.05 ? 11 : 15;
-        const angLambda = Math.abs(turn) > 0.05 ? 13 : 17;
+        const linLambda = Math.abs(throttle) > 0.05 ? 12 : 16;
+        const angLambda = Math.abs(turn) > 0.05 ? 14 : 18;
 
         sim.linVel = THREE.MathUtils.damp(sim.linVel, targetLinVel, linLambda, dt);
         sim.angVel = THREE.MathUtils.damp(sim.angVel, targetAngVel, angLambda, dt);
@@ -745,66 +820,136 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
           setAlert('LỖI 10s KHỞI ĐỘNG: Robot di chuyển khi chưa hết 10s (−10 điểm)!');
         }
 
+        // Intake M3: Space (intake) / U (reverse)
         let m3Spin = vIn.intakeDir;
-        if (keys['Space'] || keys['KeyJ']) m3Spin = 1;
+        if (keys['Space']) m3Spin = 1;
         if (keys['KeyU']) m3Spin = -1;
         sim.m3Spin = m3Spin;
 
-        const gateOpenReq = vIn.gateOpen || Boolean(keys['KeyK']);
+        // S3 Mouth Gate: K short tap = 0.25s pulse (1-2 balls), holding K longer = continuous open
+        sim.gatePulseTimer = Math.max(0, sim.gatePulseTimer - dt);
+        sim.settleWaitTimer = Math.max(0, sim.settleWaitTimer - dt);
+        sim.shakeTimer = Math.max(0, sim.shakeTimer - dt);
+
+        const gateOpenReq = vIn.gateOpen || Boolean(keys['KeyK']) || sim.gatePulseTimer > 0;
         if (gateOpenReq && sim.s1TiltStep === 0) {
           sim.s3GateOpen = 0;
-          if (!sim.lastAlert) {
-            setAlert('Chọn nấc máng S1 (1/2: Cháy, R1, R2, R3) trước khi mở cửa S3!');
-          }
+          sim.gatePulseTimer = 0;
         } else {
           sim.s3GateOpen = gateOpenReq ? 1 : 0;
         }
 
-        let winchDir = vIn.winchDir;
-        if (keys['KeyN']) winchDir = 1;
-        if (keys['KeyM']) winchDir = -1;
+        // Check S5 Saddle Hook proximity to Ø20 Ladder Bars (y=0.650 m) when ĐẶT (56°) or GIƠ (72°)
+        const hookDeg = S5_HOOK_ANGLES_DEG[sim.s5HookStep] ?? 28;
+        const hookRad = THREE.MathUtils.degToRad(hookDeg);
+        _hookLocal.set(
+          0,
+          0.465 + Math.sin(hookRad) * 0.235,
+          -0.1025 + Math.cos(hookRad) * 0.235
+        );
+        _hookWorld.set(
+          sim.x + _hookLocal.z * sinY,
+          sim.y + _hookLocal.y,
+          sim.z + _hookLocal.z * cosY
+        );
 
-        const sinY = Math.sin(sim.yaw);
-        const cosY = Math.cos(sim.yaw);
-        _hookWorld.set(sim.x - sinY * 0.06, sim.y + 0.67, sim.z - cosY * 0.06);
+        let nearestBarIdx = -1;
+        let nearestBarT = 0;
+        let nearestDist = Infinity;
+        let nearestClosestX = 0;
+        let nearestClosestZ = 0;
 
-        let hookedBarT = -1;
-        let hookedDist = Infinity;
-        for (const bar of arena.ladderBars) {
+        arena.ladderBars.forEach((bar, idx) => {
           _barVec.subVectors(bar.start, bar.end);
           const lenSq = _barVec.lengthSq();
           _ptVec.subVectors(_hookWorld, bar.end);
           const t = THREE.MathUtils.clamp(_ptVec.dot(_barVec) / lenSq, 0, 1);
-          const closestX = bar.end.x + _barVec.x * t;
-          const closestZ = bar.end.z + _barVec.z * t;
-          const d = Math.hypot(_hookWorld.x - closestX, _hookWorld.z - closestZ);
-          if (d < hookedDist) {
-            hookedDist = d;
-            hookedBarT = t;
+          const cx = bar.end.x + _barVec.x * t;
+          const cz = bar.end.z + _barVec.z * t;
+          const d = Math.hypot(_hookWorld.x - cx, _hookWorld.z - cz);
+          if (d < nearestDist) {
+            nearestDist = d;
+            nearestBarIdx = idx;
+            nearestBarT = t;
+            nearestClosestX = cx;
+            nearestClosestZ = cz;
+          }
+        });
+
+        // Automatically latch saddle hook onto bar when placed at ĐẶT (56°) or GIƠ (72°)
+        if (
+          !sim.hookLatchedOnBar &&
+          sim.s5HookStep >= 2 &&
+          nearestBarIdx >= 0 &&
+          nearestDist < 0.14 &&
+          Math.abs(_hookWorld.y - 0.65) < 0.085
+        ) {
+          sim.hookLatchedOnBar = true;
+          sim.hookBarIdx = nearestBarIdx;
+          sim.hookBarT = nearestBarT;
+          sim.hookWorldPos.set(nearestClosestX, 0.65, nearestClosestZ);
+          setAlert('Móc yên ngựa đã đặt lên xà Ø20! Nhấn 6 (RÚT) rồi lái dọc xà hoặc giữ T kéo tời.');
+        }
+
+        // Update latched saddle hook T along the bar when robot rolls along the floor
+        if (sim.hookLatchedOnBar && sim.hookBarIdx >= 0) {
+          const bar = arena.ladderBars[sim.hookBarIdx];
+          if (sim.y < 0.025) {
+            _barVec.subVectors(bar.start, bar.end);
+            const lenSq = _barVec.lengthSq();
+            const comX = sim.x - sinY * 0.0185;
+            const comZ = sim.z - cosY * 0.0185;
+            _ptVec.set(comX - bar.end.x, 0, comZ - bar.end.z);
+            sim.hookBarT = THREE.MathUtils.clamp(_ptVec.dot(_barVec) / lenSq, 0, 1);
+          }
+          sim.hookWorldPos.copy(bar.end).lerp(bar.start, sim.hookBarT);
+          sim.hookWorldPos.y = 0.65;
+          // If player drives far away from bar while still grounded and un-winched, release hook
+          const comDist = Math.hypot(
+            sim.x - sinY * 0.0185 - sim.hookWorldPos.x,
+            sim.z - cosY * 0.0185 - sim.hookWorldPos.z
+          );
+          if (sim.y < 0.015 && sim.m4WinchSpool < 0.05 && comDist > 0.28) {
+            sim.hookLatchedOnBar = false;
           }
         }
 
-        const isHookNearBar = sim.s5HookEngaged > 0.45 && hookedDist < 0.15;
+        // M4 Winch Control: T hoists (Shift+T or virtual winchDir=-1 lowers ratchet)
+        let winchDir = vIn.winchDir;
+        if (keys['KeyT']) {
+          winchDir = slowMode ? -1 : 1;
+        }
 
-        if (winchDir !== 0) {
-          if (winchDir > 0 && sim.m3Spin !== 0) {
-            setAlert('Khóa an toàn: Dừng con lăn M3 trước khi tời nâng M4!');
+        if (winchDir > 0) {
+          if (!sim.hookLatchedOnBar) {
+            if (!sim.lastAlert) {
+              setAlert('Hãy đặt móc yên ngựa lên xà Ø20 (5: GIƠ → 6: ĐẶT) trước khi kéo tời T!');
+            }
+          } else if (sim.s5HookStep > 1) {
+            if (!sim.lastAlert) {
+              setAlert('Khóa liên động: Nhấn 6 đưa S5 về RÚT chạng ba trước khi giữ T tời nâng!');
+            }
+          } else if (sim.m3Spin !== 0 || sim.s1TiltStep !== 0) {
+            if (!sim.lastAlert) {
+              setAlert('Khóa liên động: Dừng M3 và thu máng S1 trước khi kéo tời!');
+            }
           } else {
-            sim.m4WinchSpool = THREE.MathUtils.clamp(
-              sim.m4WinchSpool + winchDir * dt * 0.65,
-              0,
-              1
-            );
+            // 2:1 moving pulley + 6:1 GT2 belt: ~76 mm lift in ~8.2 s (rate ~0.122/s)
+            sim.m4WinchSpool = THREE.MathUtils.clamp(sim.m4WinchSpool + dt * 0.125, 0, 1);
           }
+        } else if (winchDir < 0) {
+          sim.m4WinchSpool = THREE.MathUtils.clamp(sim.m4WinchSpool - dt * 0.22, 0, 1);
         }
-        const targetY = isHookNearBar ? sim.m4WinchSpool * 0.19 : 0;
+
+        // Ratchet holds height when T is released! Lift target ~76 mm (within 70-84 mm design range)
+        const targetY = sim.hookLatchedOnBar ? sim.m4WinchSpool * 0.076 : 0;
         sim.y = THREE.MathUtils.damp(sim.y, targetY, 8, dt);
 
-        if (!isHookNearBar) {
+        if (!sim.hookLatchedOnBar) {
           sim.climbZone = 'none';
-        } else if (sim.y < 0.035) {
+        } else if (sim.y < 0.028) {
           sim.climbZone = 'touch';
-        } else if (hookedBarT >= 0.33) {
+        } else if (sim.hookBarT >= 0.33) {
           sim.climbZone = 'water';
         } else {
           sim.climbZone = 'earth';
@@ -815,6 +960,7 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
         }
         sim.prevClimbZone = sim.climbZone;
 
+        // Wheels drive while grounded (allows rolling along ladder bar Earth->Water before hoisting!)
         const wheelGrounded = sim.y < 0.025;
         const activeLin = wheelGrounded ? sim.linVel : 0;
         const activeAng = wheelGrounded ? sim.angVel : 0;
@@ -827,11 +973,9 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
         const tryX = THREE.MathUtils.clamp(sim.x + nSin * activeLin * dt, -wallLimit, wallLimit);
         const tryZ = THREE.MathUtils.clamp(sim.z + nCos * activeLin * dt, -wallLimit, wallLimit);
 
-        // Smooth wall-sliding collision resolution (resolve X and Z cleanly)
         let resX = tryX;
         let resZ = tryZ;
 
-        // Dispenser sliding box
         if (Math.abs(resX) < 0.38 && resZ < -0.84) {
           if (Math.abs(sim.x) >= 0.38) {
             resX = Math.sign(sim.x) * 0.38;
@@ -840,7 +984,6 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
           }
         }
 
-        // Mountain sliding collision + P12 detection
         sim.p12Cooldown = Math.max(0, sim.p12Cooldown - dt);
         for (const m of arena.mountains) {
           const halfX = 0.2075 + 0.132;
@@ -855,11 +998,11 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
             } else {
               resZ = m.cz + Math.sign(dz || 1) * halfZ;
             }
-            if (Math.abs(activeLin) > 0.56 && sim.p12Cooldown <= 0) {
+            if (Math.abs(activeLin) > 0.44 && sim.p12Cooldown <= 0) {
               sim.p12Cooldown = 2.5;
               if (sim.p12Warnings === 0) {
                 sim.p12Warnings = 1;
-                setAlert('CẢNH CÁO P12: Va chạm mạnh chân núi — dùng Shift chạy chậm!');
+                setAlert('CẢNH CÁO P12: Đâm mạnh chân núi — dùng Shift chạy chậm 0,30 m/s!');
               } else {
                 sim.p12Penalties++;
                 setAlert('PHẠT P12 (−5 điểm): Leo/húc chân núi lần 2+!');
@@ -871,11 +1014,33 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
         sim.x = resX;
         sim.z = resZ;
 
+        // Compute longitudinal robot reach in mm (max 500 mm law!)
+        const flagDegCur = S4_FLAG_ANGLES_DEG[sim.s4FlagStep] ?? 82;
+        const flagReachMm =
+          sim.s4FlagStep >= 1
+            ? Math.round(132.5 + 67.5 + 282 * Math.cos(THREE.MathUtils.degToRad(flagDegCur)) + 17)
+            : 265;
+        const chuteReachMm =
+          sim.s1TiltStep === 1
+            ? 421
+            : sim.s1TiltStep === 2
+              ? 406
+              : sim.s1TiltStep === 3
+                ? 375
+                : sim.s1TiltStep === 4
+                  ? 371
+                  : 265;
+        reachMm = Math.max(265, flagReachMm, chuteReachMm);
+
+        if (reachMm > 500 && !sim.lastAlert) {
+          setAlert(`CẢNH BÁO LUẬT: Vươn ${reachMm} mm > giới hạn 500 mm!`);
+        }
+
+        // Fence over-reach penalty (S02)
         sim.s02Cooldown = Math.max(0, sim.s02Cooldown - dt);
-        const reachDist =
-          sim.s4FlagExtend > 0.5 ? 0.35 : sim.s1TiltStep >= 1 ? 0.28 : 0.14;
-        const noseTipX = sim.x + nSin * reachDist;
-        const noseTipZ = sim.z + nCos * reachDist;
+        const reachAheadM = Math.max(0.1325, (reachMm - 132.5) / 1000);
+        const noseTipX = sim.x + nSin * reachAheadM;
+        const noseTipZ = sim.z + nCos * reachAheadM;
         if (
           (Math.abs(noseTipX) > 1.2 || Math.abs(noseTipZ) > 1.2) &&
           sim.s02Cooldown <= 0
@@ -885,13 +1050,14 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
           setAlert('THẺ VÀNG S02 (−10 điểm): Cơ cấu vươn ra ngoài rào sân!');
         }
 
-        sim.leftWheelAngle += ((activeLin - activeAng * 0.12) * dt) / 0.036;
-        sim.rightWheelAngle += ((activeLin + activeAng * 0.12) * dt) / 0.036;
+        sim.leftWheelAngle += ((activeLin - activeAng * 0.122) * dt) / 0.0325;
+        sim.rightWheelAngle += ((activeLin + activeAng * 0.122) * dt) / 0.0325;
 
-        robot.root.position.set(sim.x, sim.y, sim.z);
+        const shakeOffsetX = sim.shakeTimer > 0 ? Math.sin(now * 0.08) * 0.005 : 0;
+        robot.root.position.set(sim.x + shakeOffsetX, sim.y, sim.z);
         robot.root.rotation.set(0, sim.yaw, 0);
         contactShadow.position.set(sim.x, 0.002, sim.z);
-        contactShadowMat.opacity = Math.max(0.16, 0.52 - sim.y * 1.6);
+        contactShadowMat.opacity = Math.max(0.18, 0.52 - sim.y * 2.5);
 
         robot.updateKinematics(
           {
@@ -899,8 +1065,10 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
             s1TiltStep: sim.s1TiltStep,
             s2ClampOpen: sim.s2ClampOpen,
             s3GateOpen: sim.s3GateOpen,
-            s4FlagArmExtend: sim.s4FlagExtend,
-            s5HookArmAngle: sim.s5HookEngaged,
+            s4FlagStep: sim.s4FlagStep,
+            s5HookStep: sim.s5HookStep,
+            hookLatchedOnBar: sim.hookLatchedOnBar,
+            hookWorldPos: sim.hookWorldPos,
             m3IntakeSpin: sim.m3Spin,
             m4WinchSpool: sim.m4WinchSpool,
             hasFlagLoaded: sim.hasFlagLoaded,
@@ -927,7 +1095,16 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
           sim.climbZone,
           sim.p12Warnings,
           sim.p12Penalties,
-          sim.s02YellowCards
+          sim.s02YellowCards,
+          sim.hopperJammed,
+          () => {
+            sim.settleWaitTimer = 0.85;
+            // Funnel bridging risk (2,4D throat) if packed with >= 9 balls
+            if (sim.carriedBalls.length >= 9 && !sim.hopperJammed && Math.random() < 0.28) {
+              sim.hopperJammed = true;
+              setAlert('Bóng bắc cầu ở cổ phễu 96 mm! Bấm phím B để lắc bóng nhả kẹt.');
+            }
+          }
         );
       }
 
@@ -952,7 +1129,7 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
             const dx = Math.max(0, Math.abs(noseX - m.cx) - 0.2075);
             const dz = Math.max(0, Math.abs(noseZ - m.cz) - 0.2065);
             const gapMm = Math.round(Math.hypot(dx, dz) * 1000);
-            if (gapMm <= 180 && (nearestGapMm === null || gapMm < nearestGapMm)) {
+            if (gapMm <= 200 && (nearestGapMm === null || gapMm < nearestGapMm)) {
               nearestGapMm = gapMm;
             }
           }
@@ -970,11 +1147,14 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
           isDriving: isDrivingNow,
           fps: measuredFps,
           carriedBalls: [...sim.carriedBalls],
+          hopperJammed: sim.hopperJammed,
           s1TiltStep: sim.s1TiltStep,
-          s4FlagExtended: sim.s4FlagExtend > 0.5,
+          s4FlagStep: sim.s4FlagStep,
           hasFlagLoaded: sim.hasFlagLoaded,
-          s5HookEngaged: sim.s5HookEngaged > 0.5,
+          s5HookStep: sim.s5HookStep,
+          hookLatchedOnBar: sim.hookLatchedOnBar,
           m4WinchSpool: sim.m4WinchSpool,
+          robotReachMm: reachMm,
           nearestMountainGapMm: nearestGapMm,
           score: sim.score,
           lastAlert: sim.lastAlert,

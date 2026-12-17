@@ -17,10 +17,10 @@ interface AdvisorResponse {
 }
 
 const PRESET_QUESTIONS = [
-  'Vì sao cố định khay cao z152–170 và chỉ cho S1 quay máng 170 mm (~1,2 kg·cm) tối ưu hơn nghiêng cả khay?',
-  'Cách chỉnh con lăn Ø56 (0,4–0,6 m/s) + băng gạt 46° dùng chung M3 và gàu hớt 4 thanh dự phòng?',
-  'Xử lý rủi ro mặt lộ Rãnh 2 chỉ 29 mm (< bóng Ø40) và căn khe mũi 40 / 59 / 68 mm ngoài sân thật?',
-  'Tính lực kéo tời M4 (tang r=12,5 mm, xe 2,2 kg) và chiến thuật 3 phút R3→R2→R1→Leo Nước?',
+  'Vì sao cửa S3 đặt gần miệng máng 180 mm (cách 20 mm) + váy 13 mm tạo túi 48 mm và bỏ nỉ/gờ?',
+  'Cách thử nguyên mẫu con lăn Ø60 (khe 36 mm) + tấm hớt B13 + băng 52° (8 cánh 25 mm) + mui cong B10?',
+  'Xử lý rủi ro mặt lộ Rãnh 2 chỉ 29 mm (< bóng Ø40), trình tự chờ lắng 0,9s rồi lùi 60–80 mm, và chân cờ côn 494,5/500?',
+  'Tính lực kéo tời 2:1 + đai 6:1 ở 3,09 kg ước (nâng 70–84 mm), cóc hãm Ø44 và chiến thuật 3 lượt + cờ + Nước?',
 ];
 
 export const AdvisorDrawer: React.FC<AdvisorDrawerProps> = ({

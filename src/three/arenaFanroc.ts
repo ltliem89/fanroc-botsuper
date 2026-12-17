@@ -37,6 +37,7 @@ export interface BallSim {
   vz: number;
   restingTier: 0 | 1 | 2 | 3;
   mountainIdx: number;
+  chutePlacedTimer: number;
 }
 
 export interface MatchScoreSnapshot {
@@ -55,6 +56,11 @@ export interface MatchScoreSnapshot {
   p12Penalties: number;
   s02YellowCards: number;
   finalScore: number;
+}
+
+export interface EjectEventResult {
+  ejected: boolean;
+  color: BallColor | null;
 }
 
 export interface FanrocArena {
@@ -79,10 +85,12 @@ export interface FanrocArena {
     climbZone: ClimbZone,
     p12Warnings: number,
     p12Penalties: number,
-    s02YellowCards: number
+    s02YellowCards: number,
+    hopperJammed: boolean,
+    onBallEjected?: (color: BallColor) => void
   ) => MatchScoreSnapshot;
   tryPlantFlagOnNearestMountain: (tipX: number, tipY: number, tipZ: number) => boolean;
-  getMountainAt: (x: number, z: number) => { idx: number; tier: 0 | 1 | 2 | 3; topY: number };
+  getMountainAt: (x: number, z: number) => { idx: number; tier: 0 | 1 | 2 | 3; topY: number; edgeDist: number };
   dispose: () => void;
 }
 
@@ -162,7 +170,7 @@ export function createFanrocArena(
   arenaMat.receiveShadow = true;
   root.add(arenaMat);
 
-  // Khu Điều Khiển (Driver Stations) outside South Fence
+  // Khu Điều Khiển outside South Fence
   const redDriverTex = createDriverZoneTexture('KHU ĐIỀU KHIỂN ĐỎ', '#f87171', '#3b151c');
   const blueDriverTex = createDriverZoneTexture('KHU ĐIỀU KHIỂN XANH', '#60a5fa', '#142b47');
   extraTextures.push(redDriverTex, blueDriverTex);
@@ -234,7 +242,6 @@ export function createFanrocArena(
   wallE.position.set(1.204, 0.15, 0);
   wallE.renderOrder = 2;
 
-  // Top aluminum rim along fence for crisp silhouette
   const rimLongGeo = trackGeo(new THREE.BoxGeometry(2.44, 0.014, 0.016));
   const rimN = new THREE.Mesh(rimLongGeo, aluMat);
   rimN.position.set(0, 0.3, -1.204);
@@ -292,11 +299,12 @@ export function createFanrocArena(
   root.add(dispGroup);
 
   // 4 Stepped Mountains (A, B, C, D) in 1.2 x 1.2 m forest
+  // True V3 heights: R1=15 mm, R2=60 mm (exposed 29 mm), R3=115 mm, Summit=195 mm (Ø45x45 hole)
   const mTierMats = [
-    trackMat(new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.68, metalness: 0.05 })),
-    trackMat(new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.64, metalness: 0.05 })),
-    trackMat(new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.6, metalness: 0.06 })),
-    trackMat(new THREE.MeshStandardMaterial({ color: 0x86efac, roughness: 0.54, metalness: 0.08 })),
+    trackMat(new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.66, metalness: 0.06 })),
+    trackMat(new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.62, metalness: 0.06 })),
+    trackMat(new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.58, metalness: 0.08 })),
+    trackMat(new THREE.MeshStandardMaterial({ color: 0x86efac, roughness: 0.52, metalness: 0.08 })),
   ];
   const grooveTrimMat = trackMat(
     new THREE.MeshStandardMaterial({ color: 0x052e16, roughness: 0.78, metalness: 0.08 })
@@ -322,68 +330,68 @@ export function createFanrocArena(
     const mGroup = new THREE.Group();
     mGroup.position.set(cx, 0, cz);
 
-    // Tầng 1: 415 x 413 x 15 mm + rim
+    // Tầng 1: 415 x 413 x 15 mm
     const t1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.415, 0.015, 0.413)), mTierMats[0]);
     t1.position.y = 0.0075;
     t1.castShadow = true;
     t1.receiveShadow = true;
 
-    // Tầng 2: 304 x 302 x 45 mm
+    // Tầng 2: 304 x 302 x 45 mm (top y=0.060, exposed R2 = 29 mm)
     const t2 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.304, 0.045, 0.302)), mTierMats[1]);
     t2.position.y = 0.015 + 0.0225;
     t2.castShadow = true;
     t2.receiveShadow = true;
 
-    // Tầng 3: 246 x 250 x 55 mm
+    // Tầng 3: 246 x 250 x 55 mm (top y=0.115)
     const t3 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.246, 0.055, 0.25)), mTierMats[2]);
     t3.position.y = 0.06 + 0.0275;
     t3.castShadow = true;
     t3.receiveShadow = true;
 
-    // Đỉnh: 149 x 142 x 80 mm
+    // Đỉnh: 149 x 142 x 80 mm (top y=0.195)
     const t4 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.149, 0.08, 0.142)), mTierMats[3]);
     t4.position.y = 0.115 + 0.04;
     t4.castShadow = true;
     t4.receiveShadow = true;
 
-    // Visual groove step trims + subtle outer retention lips so Rãnh 1, 2, 3 are crisp
-    const trim1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.412, 0.003, 0.41)), grooveTrimMat);
-    trim1.position.y = 0.0155;
-    const trim2 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.302, 0.003, 0.3)), grooveTrimMat);
-    trim2.position.y = 0.0605;
-    const trim3 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.244, 0.003, 0.248)), grooveTrimMat);
-    trim3.position.y = 0.1155;
+    // Visual groove trims
+    const trim1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.413, 0.002, 0.411)), grooveTrimMat);
+    trim1.position.y = 0.0152;
+    const trim2 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.302, 0.002, 0.3)), grooveTrimMat);
+    trim2.position.y = 0.0602;
+    const trim3 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.244, 0.002, 0.248)), grooveTrimMat);
+    trim3.position.y = 0.1152;
 
-    // Ø45 mm socket ring + outer brass collar on summit (y = 0.195)
+    // Ø45 mm socket ring at summit (y=0.195)
     const sockRim = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.028, 0.03, 0.005, 24)),
+      trackGeo(new THREE.CylinderGeometry(0.027, 0.029, 0.004, 24)),
       flagBrassMat
     );
     sockRim.position.y = 0.196;
     const sock = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.0225, 0.0225, 0.007, 20)),
+      trackGeo(new THREE.CylinderGeometry(0.0225, 0.0225, 0.006, 20)),
       socketMat
     );
     sock.position.y = 0.197;
 
-    // Planted flag mesh
+    // Planted flag mesh (conical Ø22->Ø34 foot, NO wide Ø52 flange!)
     const flagMesh = new THREE.Group();
     flagMesh.position.y = 0.195;
     const cone = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.019, 0.014, 0.03, 16)),
+      trackGeo(new THREE.CylinderGeometry(0.017, 0.017, 0.018, 16)),
       flagBrassMat
     );
-    cone.position.y = 0.012;
+    cone.position.y = 0.009;
     const pole = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.004, 0.004, 0.13, 10)),
+      trackGeo(new THREE.CylinderGeometry(0.005, 0.005, 0.19, 10)),
       flagBrassMat
     );
-    pole.position.y = 0.08;
+    pole.position.y = 0.1;
     const cloth = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.003, 0.052, 0.078)),
+      trackGeo(new THREE.BoxGeometry(0.003, 0.085, 0.125)),
       flagClothMat
     );
-    cloth.position.set(0, 0.12, 0.04);
+    cloth.position.set(0, 0.15, 0.065);
     flagMesh.add(cone, pole, cloth);
     flagMesh.visible = false;
 
@@ -470,14 +478,20 @@ export function createFanrocArena(
 
   // 300 Glossy Ping-Pong Balls (100 Orange + 200 Blue) via InstancedMesh
   const TOTAL_BALLS = 300;
-  const ballGeo = trackGeo(new THREE.SphereGeometry(BALL_RADIUS, 16, 12));
+  const ballGeo = trackGeo(
+    new THREE.SphereGeometry(
+      BALL_RADIUS,
+      isSoftwareGl ? 10 : 16,
+      isSoftwareGl ? 8 : 12
+    )
+  );
   const ballMat = trackMat(
     new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
       roughness: 0.2,
       metalness: 0.02,
-      clearcoat: isSoftwareGl ? 0 : 0.75,
-      clearcoatRoughness: 0.16,
+      clearcoat: isSoftwareGl ? 0 : 0.78,
+      clearcoatRoughness: 0.14,
     })
   );
   const ballInstancedMesh = new THREE.InstancedMesh(ballGeo, ballMat, TOTAL_BALLS);
@@ -503,6 +517,7 @@ export function createFanrocArena(
       vz: 0,
       restingTier: 0,
       mountainIdx: -1,
+      chutePlacedTimer: 0,
     });
   }
   if (ballInstancedMesh.instanceColor) {
@@ -510,7 +525,7 @@ export function createFanrocArena(
   }
   root.add(ballInstancedMesh);
 
-  // Zero-GC 3D Feedback Ring Pool (pickup, score, flag, ladder latch)
+  // Zero-GC 3D Feedback Ring Pool
   interface EffectSlot {
     mesh: THREE.Mesh;
     mat: THREE.MeshBasicMaterial;
@@ -520,7 +535,7 @@ export function createFanrocArena(
   const effectPool: EffectSlot[] = [];
   const ringGeo = trackGeo(new THREE.RingGeometry(0.032, 0.048, 24));
   ringGeo.rotateX(-Math.PI / 2);
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 12; i++) {
     const mat = trackMat(
       new THREE.MeshBasicMaterial({
         color: 0xfacc15,
@@ -548,17 +563,28 @@ export function createFanrocArena(
     slot.age = 0;
   };
 
-  const getMountainAt = (x: number, z: number): { idx: number; tier: 0 | 1 | 2 | 3; topY: number } => {
+  const getMountainAt = (
+    x: number,
+    z: number
+  ): { idx: number; tier: 0 | 1 | 2 | 3; topY: number; edgeDist: number } => {
     for (let i = 0; i < mountains.length; i++) {
       const m = mountains[i];
       const dx = Math.abs(x - m.cx);
       const dz = Math.abs(z - m.cz);
-      if (dx <= 0.0745 && dz <= 0.071) return { idx: i, tier: 3, topY: 0.195 };
-      if (dx <= 0.123 && dz <= 0.125) return { idx: i, tier: 3, topY: 0.115 };
-      if (dx <= 0.152 && dz <= 0.151) return { idx: i, tier: 2, topY: 0.06 };
-      if (dx <= 0.2075 && dz <= 0.2065) return { idx: i, tier: 1, topY: 0.015 };
+      if (dx <= 0.0745 && dz <= 0.071) {
+        return { idx: i, tier: 3, topY: 0.195, edgeDist: Math.min(0.0745 - dx, 0.071 - dz) };
+      }
+      if (dx <= 0.123 && dz <= 0.125) {
+        return { idx: i, tier: 3, topY: 0.115, edgeDist: Math.min(0.123 - dx, 0.125 - dz) };
+      }
+      if (dx <= 0.152 && dz <= 0.151) {
+        return { idx: i, tier: 2, topY: 0.06, edgeDist: Math.min(0.152 - dx, 0.151 - dz) };
+      }
+      if (dx <= 0.2075 && dz <= 0.2065) {
+        return { idx: i, tier: 1, topY: 0.015, edgeDist: Math.min(0.2075 - dx, 0.2065 - dz) };
+      }
     }
-    return { idx: -1, tier: 0, topY: 0 };
+    return { idx: -1, tier: 0, topY: 0, edgeDist: 1 };
   };
 
   const syncBallInstances = () => {
@@ -589,6 +615,7 @@ export function createFanrocArena(
       b.active = true;
       b.restingTier = 0;
       b.mountainIdx = -1;
+      b.chutePlacedTimer = 0;
 
       if (scatterMode === 'dispenser') {
         const spreadX = (Math.random() - 0.5) * 0.65;
@@ -602,7 +629,7 @@ export function createFanrocArena(
         if (b.color === 'orange') {
           const lane = i % 3;
           if (lane === 0) {
-            b.x = (i % 2 === 0 ? -1 : 1) * (0.25 + Math.random() * 0.48);
+            b.x = (i % 2 === 0 ? -1 : 1) * (0.08 + Math.random() * 0.34);
             b.z = -0.92 + Math.random() * 0.34;
           } else if (lane === 1) {
             b.x = (i % 2 === 0 ? -1 : 1) * (0.68 + Math.random() * 0.36);
@@ -645,7 +672,7 @@ export function createFanrocArena(
     for (const m of mountains) {
       if (m.hasFlag) continue;
       const distXZ = Math.hypot(tipX - m.cx, tipZ - m.cz);
-      if (distXZ <= 0.12 && tipY >= 0.12 && tipY <= 0.34) {
+      if (distXZ <= 0.115 && tipY >= 0.14 && tipY <= 0.46) {
         m.hasFlag = true;
         m.flagMesh.visible = true;
         spawnEffect(m.cx, 0.2, m.cz, 0xfacc15);
@@ -668,7 +695,9 @@ export function createFanrocArena(
     climbZone: ClimbZone,
     p12Warnings: number,
     p12Penalties: number,
-    s02YellowCards: number
+    s02YellowCards: number,
+    hopperJammed: boolean,
+    onBallEjected?: (color: BallColor) => void
   ): MatchScoreSnapshot => {
     const safeDt = Math.min(dt, 0.04);
     const sinY = Math.sin(robotYaw);
@@ -687,18 +716,27 @@ export function createFanrocArena(
       }
     }
 
-    const intakeX = robotX + sinY * 0.135;
-    const intakeZ = robotZ + cosY * 0.135;
+    // Ø60 Intake Roller World Position (axis Y_doc=38 -> z_local=+0.0945 m)
+    const intakeX = robotX + sinY * 0.105;
+    const intakeZ = robotZ + cosY * 0.105;
+
+    // 180 mm S1 Chute Mouth & 13 mm Skirt World Position (pivot Y22 Z160 -> z_local=0.1105, y_local=0.160)
+    const chuteDeg = S1_CHUTE_ANGLES_DEG[s1Step] ?? S1_CHUTE_ANGLES_DEG[0];
+    const chuteRad = THREE.MathUtils.degToRad(chuteDeg);
+    const mouthLocalZ = 0.1105 + 0.18 * Math.cos(chuteRad);
+    const mouthLocalY = 0.16 - 0.18 * Math.sin(chuteRad);
+    const chuteX = robotX + sinY * mouthLocalZ;
+    const chuteZ = robotZ + cosY * mouthLocalZ;
+    const chuteY = robotY + mouthLocalY;
 
     ejectCooldown = Math.max(0, ejectCooldown - safeDt);
-    if (s1Step >= 1 && s3GateOpen > 0.35 && carriedBalls.length > 0 && ejectCooldown <= 0) {
-      const chuteDeg = S1_CHUTE_ANGLES_DEG[s1Step] ?? 39;
-      const chuteRad = THREE.MathUtils.degToRad(chuteDeg);
-      const mouthLocalZ = 0.1125 + 0.17 * Math.cos(chuteRad);
-      const mouthLocalY = 0.162 - 0.17 * Math.sin(chuteRad);
-      const chuteX = robotX + sinY * mouthLocalZ;
-      const chuteZ = robotZ + cosY * mouthLocalZ;
-
+    if (
+      s1Step >= 1 &&
+      s3GateOpen > 0.35 &&
+      !hopperJammed &&
+      carriedBalls.length > 0 &&
+      ejectCooldown <= 0
+    ) {
       const ejectedColor = carriedBalls.pop()!;
       const freeBall =
         balls.find((b) => !b.active && b.color === ejectedColor) ??
@@ -706,19 +744,27 @@ export function createFanrocArena(
       if (freeBall) {
         freeBall.active = true;
         freeBall.color = ejectedColor;
-        freeBall.x = chuteX + (Math.random() - 0.5) * 0.018;
-        freeBall.z = chuteZ + (Math.random() - 0.5) * 0.018;
-        freeBall.y = robotY + mouthLocalY;
-        // Felt liner + two 3 mm deceleration ribs keep exit speed low so balls stay in 29-55 mm grooves
-        const ejectSpeed = s1Step === 1 ? 0.26 : s1Step >= 3 ? 0.13 : 0.17;
-        freeBall.vx = sinY * ejectSpeed + (Math.random() - 0.5) * 0.03;
-        freeBall.vz = cosY * ejectSpeed + (Math.random() - 0.5) * 0.03;
-        freeBall.vy = -0.04;
-        ejectCooldown = s1Step >= 3 ? 0.28 : 0.15;
+        freeBall.chutePlacedTimer = 1.4;
+        // Release from 20 mm behind mouth (where S3 gate opens)
+        const gateLocalZ = 0.1105 + 0.16 * Math.cos(chuteRad);
+        const gateLocalY = 0.16 - 0.16 * Math.sin(chuteRad);
+        freeBall.x = robotX + sinY * gateLocalZ + (Math.random() - 0.5) * 0.012;
+        freeBall.z = robotZ + cosY * gateLocalZ + (Math.random() - 0.5) * 0.012;
+        freeBall.y = robotY + gateLocalY + 0.015;
+
+        // Exact calculated mouth speeds from Section 3.5: R3=0.26, R2=0.44, Fire=0.56, R1=0.57 m/s
+        const vOut =
+          s1Step === 1 ? 0.26 : s1Step === 2 ? 0.44 : s1Step === 3 ? 0.56 : 0.57;
+        freeBall.vx = sinY * Math.cos(chuteRad) * vOut + (Math.random() - 0.5) * 0.015;
+        freeBall.vz = cosY * Math.cos(chuteRad) * vOut + (Math.random() - 0.5) * 0.015;
+        freeBall.vy = -Math.sin(chuteRad) * vOut * 0.45;
+        ejectCooldown = 0.18;
+
+        onBallEjected?.(ejectedColor);
         spawnEffect(
-          freeBall.x,
-          Math.max(0.01, freeBall.y - 0.02),
-          freeBall.z,
+          chuteX,
+          Math.max(0.01, chuteY - 0.015),
+          chuteZ,
           ejectedColor === 'orange' ? 0xfb923c : 0x38bdf8
         );
       }
@@ -740,81 +786,172 @@ export function createFanrocArena(
     for (let i = 0; i < TOTAL_BALLS; i++) {
       const b = balls[i];
       if (!b.active) continue;
+      if (b.chutePlacedTimer > 0) b.chutePlacedTimer = Math.max(0, b.chutePlacedTimer - safeDt);
+
+      const prevX = b.x;
+      const prevZ = b.z;
+      const prevY = b.y;
 
       b.vy -= 9.81 * safeDt;
       b.x += b.vx * safeDt;
       b.y += b.vy * safeDt;
       b.z += b.vz * safeDt;
 
-      const damp = Math.exp(-3.4 * safeDt);
+      // Rolling drag: gentle rolling on smooth EVA/mountains (less sticky than before)
+      const onFloor = b.y <= BALL_RADIUS + 0.004;
+      const damp = Math.exp(-(onFloor ? 2.6 : 0.4) * safeDt);
       b.vx *= damp;
       b.vz *= damp;
 
+      // Perimeter Fence bounce (e ~ 0.85 hard polycarbonate)
       const limit = 1.18;
-      if (b.x < -limit) { b.x = -limit; b.vx = Math.abs(b.vx) * 0.45; }
-      if (b.x > limit) { b.x = limit; b.vx = -Math.abs(b.vx) * 0.45; }
-      if (b.z < -limit) { b.z = -limit; b.vz = Math.abs(b.vz) * 0.45; }
-      if (b.z > limit) { b.z = limit; b.vz = -Math.abs(b.vz) * 0.45; }
+      if (b.x < -limit) { b.x = -limit; b.vx = Math.abs(b.vx) * 0.72; }
+      if (b.x > limit) { b.x = limit; b.vx = -Math.abs(b.vx) * 0.72; }
+      if (b.z < -limit) { b.z = -limit; b.vz = Math.abs(b.vz) * 0.72; }
+      if (b.z > limit) { b.z = limit; b.vz = -Math.abs(b.vz) * 0.72; }
 
       if (Math.abs(b.x) < 0.265 && b.z < -0.95) {
         b.z = -0.95;
-        b.vz = Math.abs(b.vz) * 0.4;
+        b.vz = Math.abs(b.vz) * 0.65;
       }
 
+      // Chute Mouth Skirt B17 Collision (creates real 48 mm pocket when stopped, OR knocks balls off if raised/moved too early!)
+      if (s1Step >= 1) {
+        const dxMouth = b.x - chuteX;
+        const dzMouth = b.z - chuteZ;
+        // Project into robot local axes: forward along (sinY, cosY), lateral along (cosY, -sinY)
+        const fwdOffset = dxMouth * sinY + dzMouth * cosY;
+        const latOffset = dxMouth * cosY - dzMouth * sinY;
+        if (
+          Math.abs(latOffset) < 0.052 &&
+          Math.abs(fwdOffset) < 0.024 &&
+          b.y >= chuteY - 0.022 &&
+          b.y <= chuteY + 0.032
+        ) {
+          // Ball hits B17 skirt / chute lip: keep inside pocket (forward) or push outward if chute sweeps through it
+          const pushSign = fwdOffset >= 0 ? 1 : -1;
+          if (b.chutePlacedTimer > 0 && fwdOffset < 0) {
+            // Rebounded from mountain wall back against skirt: damped silicone catch inside 48 mm pocket!
+            b.x = chuteX + sinY * 0.026 + cosY * latOffset;
+            b.z = chuteZ + cosY * 0.026 - sinY * latOffset;
+            b.vx *= 0.25;
+            b.vz *= 0.25;
+          } else if (Math.abs(fwdOffset) < 0.02) {
+            // Chute physically bumps ball (e.g. player swept chute into settled ball)
+            b.x += sinY * pushSign * 0.014;
+            b.z += cosY * pushSign * 0.014;
+            b.vx += sinY * pushSign * 0.22;
+            b.vz += cosY * pushSign * 0.22;
+          }
+        }
+      }
+
+      // Mountain Tier Collisions (hard surface e ~ 0.85 on vertical risers, realistic ping-pong physics!)
       const mInfo = getMountainAt(b.x, b.z);
       const surfaceY = mInfo.topY + BALL_RADIUS;
+
       if (b.y <= surfaceY) {
-        if (surfaceY - b.y > 0.025 && mInfo.idx !== -1) {
+        if (surfaceY - b.y > 0.022 && mInfo.idx !== -1) {
+          // Ball struck a vertical riser wall between tiers -> bounce off with hard-surface restitution!
           const m = mountains[mInfo.idx];
-          const dx = b.x - m.cx;
-          const dz = b.z - m.cz;
+          const dx = prevX - m.cx;
+          const dz = prevZ - m.cz;
           if (Math.abs(dx) > Math.abs(dz)) {
-            b.x += Math.sign(dx) * 0.015;
-            b.vx = Math.sign(dx) * Math.max(0.12, Math.abs(b.vx) * 0.4);
+            b.x = prevX;
+            b.vx = Math.sign(dx || 1) * Math.max(0.14, Math.abs(b.vx) * 0.72);
+            b.vz *= 0.78;
           } else {
-            b.z += Math.sign(dz) * 0.015;
-            b.vz = Math.sign(dz) * Math.max(0.12, Math.abs(b.vz) * 0.4);
+            b.z = prevZ;
+            b.vz = Math.sign(dz || 1) * Math.max(0.14, Math.abs(b.vz) * 0.72);
+            b.vx *= 0.78;
           }
+          b.y = Math.max(prevY, b.y);
         } else {
           b.y = surfaceY;
           if (mInfo.idx !== -1 && mInfo.tier > 0) {
-            // Mountain groove friction: gentle drops stay on the tier; fast impacts still bounce off
-            b.vx *= 0.65;
-            b.vz *= 0.65;
-            if (b.vy < -0.35) b.vy = -b.vy * 0.22;
-            else b.vy = 0;
+            // Ping-pong on painted/hard mountain tier (e ~ 0.80 vertical rebound if fast, damps gently if slow)
+            if (b.vy < -0.45) {
+              b.vy = -b.vy * 0.62;
+            } else if (b.vy < -0.14) {
+              b.vy = -b.vy * 0.35;
+            } else {
+              b.vy = 0;
+            }
+            // Rolling friction on tier surface
+            b.vx *= 0.82;
+            b.vz *= 0.82;
+
+            // R2 29 mm shelf stability check: only ~9 mm window! If overhanging outer edge (>11 mm), tip down to R1!
+            if (mInfo.tier === 2 && mInfo.edgeDist < 0.01) {
+              const m = mountains[mInfo.idx];
+              const dx = b.x - m.cx;
+              const dz = b.z - m.cz;
+              if (Math.abs(dx) > Math.abs(dz)) {
+                b.vx += Math.sign(dx) * 0.32;
+              } else {
+                b.vz += Math.sign(dz) * 0.32;
+              }
+            }
           } else {
-            if (b.vy < -0.15) b.vy = -b.vy * 0.28;
+            // EVA mat bounce (e ~ 0.55)
+            if (b.vy < -0.22) b.vy = -b.vy * 0.52;
             else b.vy = 0;
           }
         }
       }
 
+      // Ball-to-Ball collision on mountain tiers (so dumping continuously in one spot knocks balls off!)
+      if (mInfo.idx !== -1 && mInfo.tier > 0) {
+        for (let j = 0; j < TOTAL_BALLS; j++) {
+          if (j === i) continue;
+          const o = balls[j];
+          if (!o.active || o.mountainIdx !== mInfo.idx) continue;
+          if (Math.abs(o.y - b.y) > 0.032) continue;
+          const dxB = b.x - o.x;
+          const dzB = b.z - o.z;
+          const dB = Math.hypot(dxB, dzB);
+          if (dB > 0.0005 && dB < 0.039) {
+            const nx = dxB / dB;
+            const nz = dzB / dB;
+            const overlap = (0.039 - dB) * 0.5;
+            b.x += nx * overlap;
+            b.z += nz * overlap;
+            o.x -= nx * overlap;
+            o.z -= nz * overlap;
+            b.vx += nx * 0.18;
+            b.vz += nz * 0.18;
+            o.vx -= nx * 0.14;
+            o.vz -= nz * 0.14;
+          }
+        }
+      }
+
+      // Intake Ø60 Roller (36 mm clearance under roller -> balls roll UNDER it into 52° conveyor)
       if (robotY < 0.04) {
         const dxIntake = b.x - intakeX;
         const dzIntake = b.z - intakeZ;
         const distIntake = Math.hypot(dxIntake, dzIntake);
-        if (m3Spin > 0.15 && carriedBalls.length < 12 && distIntake < 0.15 && b.y < 0.09) {
+        if (m3Spin > 0.15 && carriedBalls.length < 10 && distIntake < 0.15 && b.y < 0.085) {
           b.active = false;
           carriedBalls.push(b.color);
           spawnEffect(b.x, 0.01, b.z, b.color === 'orange' ? 0xf97316 : 0x38bdf8);
           continue;
-        } else if (m3Spin < -0.15 && distIntake < 0.16 && b.y < 0.09) {
+        } else if (m3Spin < -0.15 && distIntake < 0.16 && b.y < 0.085) {
           const nx = dxIntake / (distIntake || 1);
           const nz = dzIntake / (distIntake || 1);
-          b.vx += nx * 0.9 * safeDt;
-          b.vz += nz * 0.9 * safeDt;
+          b.vx += nx * 1.1 * safeDt;
+          b.vz += nz * 1.1 * safeDt;
         } else {
           const dxR = b.x - robotX;
           const dzR = b.z - robotZ;
           const distR = Math.hypot(dxR, dzR);
-          if (distR < 0.155 && b.y < 0.08) {
+          if (distR < 0.15 && b.y < 0.08) {
             const nx = dxR / (distR || 1);
             const nz = dzR / (distR || 1);
-            b.x = robotX + nx * 0.158;
-            b.z = robotZ + nz * 0.158;
-            b.vx += nx * 0.25;
-            b.vz += nz * 0.25;
+            b.x = robotX + nx * 0.154;
+            b.z = robotZ + nz * 0.154;
+            b.vx += nx * 0.22;
+            b.vz += nz * 0.22;
           }
         }
       }

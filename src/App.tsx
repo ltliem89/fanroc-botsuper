@@ -33,8 +33,10 @@ import {
 } from './data/thingbotSpec';
 import type { RobotRigState } from './three/robotHG1';
 
-const STORAGE_CHECKS_KEY = 'thingbot_hg1_checks_v1';
-const STORAGE_NOTEBOOK_KEY = 'thingbot_hg1_notebook_v1';
+import * as THREE from 'three';
+
+const STORAGE_CHECKS_KEY = 'thingbot_hg1_checks_v2';
+const STORAGE_NOTEBOOK_KEY = 'thingbot_hg1_notebook_v2';
 
 const INITIAL_TELEMETRY: LiveTelemetry = {
   mode: 'cad',
@@ -48,11 +50,14 @@ const INITIAL_TELEMETRY: LiveTelemetry = {
   isDriving: false,
   fps: 60,
   carriedBalls: [],
+  hopperJammed: false,
   s1TiltStep: 0,
-  s4FlagExtended: false,
+  s4FlagStep: 0,
   hasFlagLoaded: true,
-  s5HookEngaged: false,
+  s5HookStep: 0,
+  hookLatchedOnBar: false,
   m4WinchSpool: 0,
+  robotReachMm: 265,
   nearestMountainGapMm: null,
   score: {
     orangeInFire: 0,
@@ -75,14 +80,16 @@ const INITIAL_TELEMETRY: LiveTelemetry = {
 };
 
 const TILT_STEP_LABELS = [
-  'Thu gọn',
-  'Cháy (39° · z55)',
-  'R1 (47° · khe 68)',
-  'R2 (29° · khe 59)',
-  'R3 (7° · khe 40)',
+  'Thu gọn (−88°)',
+  'R3 (9,3° · khe 71)',
+  'R2 (25° · khe 105)',
+  'Cháy (42,7°)',
+  'R1 (44,9° · khe 98)',
 ];
 
-const S1_SHORT_LABELS = ['Thu', 'Cháy', 'R1', 'R2', 'R3'];
+const S1_SHORT_LABELS = ['Thu', 'R3', 'R2', 'Cháy', 'R1'];
+const S4_STEP_LABELS = ['Chạy', 'Leo', 'Tiếp cận', 'Trước', 'Cắm'];
+const S5_STEP_LABELS = ['Thu', 'Rút', 'Đặt', 'Giơ'];
 
 const CLIMB_LABELS: Record<string, string> = {
   none: 'Chưa móc',
@@ -122,8 +129,10 @@ export default function App() {
     s1TiltStep: 0,
     s2ClampOpen: 0,
     s3GateOpen: 0,
-    s4FlagArmExtend: 0,
-    s5HookArmAngle: 0,
+    s4FlagStep: 0,
+    s5HookStep: 0,
+    hookLatchedOnBar: false,
+    hookWorldPos: new THREE.Vector3(),
     m3IntakeSpin: 0,
     m4WinchSpool: 0,
     hasFlagLoaded: true,
@@ -533,13 +542,15 @@ export default function App() {
                 <span className="text-slate-400">Khay</span>
                 <span
                   className={`font-mono-tabular font-semibold ${
-                    hasMixedColors ? 'text-red-400' : 'text-slate-100'
+                    hasMixedColors || telemetry.hopperJammed
+                      ? 'text-red-400'
+                      : 'text-slate-100'
                   }`}
                 >
-                  {telemetry.carriedBalls.length}/12
+                  {telemetry.carriedBalls.length}/10
                 </span>
                 <span className="hidden sm:inline text-[11px] text-slate-400 font-mono-tabular">
-                  ({orangeCount}C·{blueCount}X)
+                  ({orangeCount}C·{blueCount}X · 1 màu/lượt)
                 </span>
               </div>
 
@@ -548,6 +559,11 @@ export default function App() {
                 <span className="font-medium text-emerald-300">
                   {CLIMB_LABELS[telemetry.score.climbZone]}
                 </span>
+                {telemetry.robotYmm > 2 && (
+                  <span className="font-mono-tabular text-[11px] text-sky-300">
+                    (+{telemetry.robotYmm} mm)
+                  </span>
+                )}
               </div>
 
               {telemetry.nearestMountainGapMm !== null && (
@@ -566,7 +582,13 @@ export default function App() {
 
             {hasMixedColors && (
               <div className="px-3 py-1 rounded bg-red-950/85 border border-red-500/40 text-[11px] text-red-200 w-fit">
-                Khay lẫn màu: Không xả lên núi (−3đ/quả sai)!
+                Khay lẫn màu: Một màu mỗi lượt — bóng sai chỗ −3đ!
+              </div>
+            )}
+
+            {telemetry.robotReachMm > 500 && (
+              <div className="px-3 py-1 rounded bg-red-950/85 border border-red-500/40 text-[11px] text-red-200 w-fit">
+                Vượt giới hạn 500 mm: Đang vươn {telemetry.robotReachMm} mm!
               </div>
             )}
 
@@ -677,25 +699,31 @@ export default function App() {
 
           <div className="pt-2 border-t border-white/10 grid grid-cols-2 gap-1.5 text-[11px] text-slate-300">
             <div>
-              <span className="font-mono-tabular text-sky-300">Space / J</span>: Hút + Băng 46°
+              <span className="font-mono-tabular text-sky-300">Space</span>: Hút (Ø60 + băng 52°)
             </div>
             <div>
               <span className="font-mono-tabular text-sky-300">U</span>: Đảo M3 nhả kẹt
             </div>
             <div>
-              <span className="font-mono-tabular text-amber-300">1 / 2</span>: Máng S1 (Cháy/R1/R2/R3)
+              <span className="font-mono-tabular text-amber-300">1 / 2</span>: Máng 180 (Thu/R3/R2/Cháy/R1)
             </div>
             <div>
-              <span className="font-mono-tabular text-amber-300">K</span>: Giữ mở cửa S3
+              <span className="font-mono-tabular text-amber-300">K</span>: Xung cửa S3 (ngắn 1–2 quả / giữ lâu mở hết)
             </div>
             <div>
-              <span className="font-mono-tabular text-red-300">I / L</span>: Tay cờ / Cắm cờ
+              <span className="font-mono-tabular text-amber-300">B</span>: Lắc bóng phá bắc cầu phễu
             </div>
             <div>
-              <span className="font-mono-tabular text-emerald-300">O / N / M</span>: Móc / Tời
+              <span className="font-mono-tabular text-red-300">3 / 4</span>: Tay cờ S4 · <span className="font-mono-tabular text-red-300">N</span>: Mở kẹp S2
             </div>
-            <div className="col-span-2 text-slate-400">
-              Mẹo xả núi: Dừng khe mũi 40 mm (R3) → 59 mm (R2) → 68 mm (R1). Phím <span className="font-mono-tabular text-slate-200">B</span> đóng cửa rồi thu máng.
+            <div>
+              <span className="font-mono-tabular text-emerald-300">5 / 6</span>: Tay móc S5 (Thu/Rút/Đặt/Giơ)
+            </div>
+            <div>
+              <span className="font-mono-tabular text-emerald-300">T</span>: Giữ tời nâng 70–84 mm (<span className="font-mono-tabular">Shift+T</span> hạ)
+            </div>
+            <div className="col-span-2 text-slate-400 leading-relaxed">
+              Mẹo đặt núi: Dừng khe mũi <span className="text-slate-200">71 mm (R3) · 105 mm (R2) · 98 mm (R1)</span>, bấm K vào túi 48 mm, chờ lắng ~1s rồi <span className="text-slate-200">lùi thẳng 60–80 mm trước khi nâng máng</span>. Leo thang: Đặt móc (5/6) → hạ S5 về Rút (6) → lái dọc xà sang Nước → dừng rồi giữ T.
             </div>
           </div>
         </div>
@@ -768,7 +796,7 @@ export default function App() {
                     }`}
                   >
                     <Box className="w-3.5 h-3.5" />
-                    <span>Khung 300×300×850 / 500mm</span>
+                    <span>Dưỡng luật 300×300×850 / 500 mm (Xe: 275×265×675)</span>
                   </button>
 
                   <button
@@ -789,10 +817,10 @@ export default function App() {
                   {(
                     [
                       ['overview', 'Tổng thể', null],
-                      ['intake', 'Băng gạt M3', 'intake'],
-                      ['hopper', 'Khay & Máng S1', 'hopper'],
+                      ['intake', 'Con lăn Ø60 & Băng 52°', 'intake'],
+                      ['hopper', 'Khay & Máng 180', 'hopper'],
                       ['flagArm', 'Tay cờ S4', 'flagArm'],
-                      ['climber', 'Tời leo M4', 'climber'],
+                      ['climber', 'Cột lồng & Tời 2:1', 'climber'],
                     ] as const
                   ).map(([preset, label, sub]) => (
                     <button
@@ -851,22 +879,22 @@ export default function App() {
                         : 'bg-slate-900 text-slate-300 border-white/10'
                     }`}
                   >
-                    Cửa xả S3
+                    Cửa miệng S3
                   </button>
                   <button
                     onClick={() =>
                       setCadRig((r) => ({
                         ...r,
-                        s4FlagArmExtend: r.s4FlagArmExtend > 0.5 ? 0 : 1,
+                        s4FlagStep: r.s4FlagStep >= 4 ? 0 : r.s4FlagStep + 1,
                       }))
                     }
                     className={`px-2.5 py-1 rounded border whitespace-nowrap transition-colors ${
-                      cadRig.s4FlagArmExtend > 0.5
+                      cadRig.s4FlagStep > 0
                         ? 'bg-amber-500 text-slate-950 border-amber-400 font-semibold'
                         : 'bg-slate-900 text-slate-300 border-white/10'
                     }`}
                   >
-                    Vươn tay cờ S4
+                    Tay cờ S4 ({S4_STEP_LABELS[cadRig.s4FlagStep] ?? 'Chạy'})
                   </button>
                   <button
                     onClick={() =>
@@ -887,16 +915,16 @@ export default function App() {
                     onClick={() =>
                       setCadRig((r) => ({
                         ...r,
-                        s5HookArmAngle: r.s5HookArmAngle > 0.5 ? 0 : 1,
+                        s5HookStep: r.s5HookStep >= 3 ? 0 : r.s5HookStep + 1,
                       }))
                     }
                     className={`px-2.5 py-1 rounded border whitespace-nowrap transition-colors ${
-                      cadRig.s5HookArmAngle > 0.5
+                      cadRig.s5HookStep > 0
                         ? 'bg-amber-500 text-slate-950 border-amber-400 font-semibold'
                         : 'bg-slate-900 text-slate-300 border-white/10'
                     }`}
                   >
-                    Móc leo S5
+                    Móc S5 ({S5_STEP_LABELS[cadRig.s5HookStep] ?? 'Thu'})
                   </button>
                   <button
                     onClick={() =>
@@ -911,7 +939,7 @@ export default function App() {
                         : 'bg-slate-900 text-slate-300 border-white/10'
                     }`}
                   >
-                    Quay băng M3
+                    Quay Ø60/Băng 52°
                   </button>
                 </div>
               </div>
@@ -950,20 +978,33 @@ export default function App() {
 
                 <div className="flex items-center gap-2 font-mono-tabular text-[11px] text-slate-300">
                   <span className="text-amber-300">
-                    Máng S1: {TILT_STEP_LABELS[telemetry.s1TiltStep] ?? 'Thu gọn'}
+                    S1: {TILT_STEP_LABELS[telemetry.s1TiltStep] ?? 'Thu gọn'}
                   </span>
                   <span aria-hidden="true">·</span>
-                  <span>Cờ: {telemetry.hasFlagLoaded ? 'Sẵn' : 'Đã cắm'}</span>
+                  <span>
+                    S4: {S4_STEP_LABELS[telemetry.s4FlagStep] ?? 'Chạy'}
+                  </span>
                   <span aria-hidden="true">·</span>
-                  <span>Tời: {Math.round(telemetry.m4WinchSpool * 100)}%</span>
+                  <span>
+                    S5: {S5_STEP_LABELS[telemetry.s5HookStep] ?? 'Thu'}
+                    {telemetry.hookLatchedOnBar ? ' (trên xà)' : ''}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>Tời: {telemetry.robotYmm}/76 mm</span>
                 </div>
 
                 <div className="flex items-center gap-1.5">
                   <button
+                    onClick={() => actionQueueRef.current.push('shake_balls')}
+                    className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 whitespace-nowrap transition-colors"
+                  >
+                    Lắc bóng (B)
+                  </button>
+                  <button
                     onClick={() => actionQueueRef.current.push('safe_retract')}
                     className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 whitespace-nowrap transition-colors"
                   >
-                    Thu gọn (B)
+                    Thu an toàn
                   </button>
                   <button
                     onClick={() => matchControlRef.current?.resetArena()}
@@ -1036,7 +1077,7 @@ export default function App() {
                     onPointerLeave={() => (virtualInputRef.current.intakeDir = 0)}
                     className="px-2.5 py-1.5 rounded bg-sky-600 hover:bg-sky-500 text-white font-medium whitespace-nowrap active:scale-95"
                   >
-                    Hút R1 (Space)
+                    Hút (Space)
                   </button>
                   <button
                     onPointerDown={() => (virtualInputRef.current.intakeDir = -1)}
@@ -1060,42 +1101,49 @@ export default function App() {
                     </button>
                   ))}
                   <button
+                    onClick={() => actionQueueRef.current.push('gate_pulse')}
                     onPointerDown={() => (virtualInputRef.current.gateOpen = true)}
                     onPointerUp={() => (virtualInputRef.current.gateOpen = false)}
                     onPointerLeave={() => (virtualInputRef.current.gateOpen = false)}
                     className="px-2.5 py-1.5 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold whitespace-nowrap active:scale-95"
                   >
-                    Xả ○ (K)
+                    Xả cửa (K)
                   </button>
                 </div>
 
                 <div className="flex items-center gap-1 flex-wrap">
                   <button
-                    onClick={() => actionQueueRef.current.push('s4_toggle')}
+                    onClick={() => actionQueueRef.current.push('s4_extend')}
                     className={`px-2 py-1.5 rounded border whitespace-nowrap ${
-                      telemetry.s4FlagExtended
+                      telemetry.s4FlagStep > 0
                         ? 'bg-amber-500 text-slate-950 border-amber-400 font-semibold'
                         : 'bg-slate-900 text-slate-200 border-white/10'
                     }`}
+                    title="Vươn tay cờ 1 nấc (3) / Thu (4)"
                   >
-                    Tay cờ (I)
+                    Cờ (3/4)
                   </button>
                   <button
                     onClick={() => actionQueueRef.current.push('s2_plant')}
                     className="px-2 py-1.5 rounded bg-slate-900 hover:bg-slate-800 border border-white/10 text-slate-200 whitespace-nowrap flex items-center gap-1"
                   >
                     <Flag className="w-3 h-3 text-red-400" />
-                    <span>Cắm □ (L)</span>
+                    <span>Cắm (N)</span>
                   </button>
                   <button
-                    onClick={() => actionQueueRef.current.push('s5_toggle')}
+                    onClick={() =>
+                      actionQueueRef.current.push(
+                        telemetry.s5HookStep >= 3 ? 's5_down' : 's5_up'
+                      )
+                    }
                     className={`px-2 py-1.5 rounded border whitespace-nowrap ${
-                      telemetry.s5HookEngaged
+                      telemetry.s5HookStep > 0
                         ? 'bg-emerald-500 text-slate-950 border-emerald-400 font-semibold'
                         : 'bg-slate-900 text-slate-200 border-white/10'
                     }`}
+                    title="Nâng/đặt móc (5) · Hạ/rút móc (6)"
                   >
-                    Móc (O)
+                    Móc (5/6)
                   </button>
                   <button
                     onPointerDown={() => (virtualInputRef.current.winchDir = 1)}
@@ -1103,7 +1151,7 @@ export default function App() {
                     onPointerLeave={() => (virtualInputRef.current.winchDir = 0)}
                     className="px-2 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium whitespace-nowrap"
                   >
-                    Tời △ (N)
+                    Tời (T)
                   </button>
                   <button
                     onPointerDown={() => (virtualInputRef.current.winchDir = -1)}
@@ -1111,7 +1159,7 @@ export default function App() {
                     onPointerLeave={() => (virtualInputRef.current.winchDir = 0)}
                     className="px-2 py-1.5 rounded bg-slate-900 hover:bg-slate-800 border border-white/10 text-slate-300 whitespace-nowrap"
                   >
-                    Hạ ✕ (M)
+                    Hạ cóc
                   </button>
                 </div>
               </div>
