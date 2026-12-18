@@ -1121,19 +1121,31 @@ export function createThingBotHG1(
   hopStripR.position.set(-0.1095, 0.184, -0.059);
   hopStripR.rotation.x = THREE.MathUtils.degToRad(7.2);
 
-  const hopSideGeo = trackGeo(new THREE.BoxGeometry(0.002, 0.06, 0.208));
+  // Hopper impact walls 3.0 mm (was 2.0): grown OUTWARD only.
+  // Inner faces stay at |X| = 115 mm, so hopper bore / ball path is unchanged.
+  const hopSideGeo = trackGeo(new THREE.BoxGeometry(0.003, 0.06, 0.208));
   const hopSideL = new THREE.Mesh(hopSideGeo, hopperShellMat);
-  hopSideL.position.set(0.116, 0.206, 0.005);
+  hopSideL.position.set(0.1165, 0.206, 0.005);
   hopSideL.rotation.x = THREE.MathUtils.degToRad(7.2);
   const hopSideR = new THREE.Mesh(hopSideGeo, hopperShellMat);
-  hopSideR.position.set(-0.116, 0.206, 0.005);
+  hopSideR.position.set(-0.1165, 0.206, 0.005);
   hopSideR.rotation.x = THREE.MathUtils.degToRad(7.2);
 
   const hopRearWall = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.232, 0.06, 0.002)),
+    trackGeo(new THREE.BoxGeometry(0.232, 0.06, 0.003)),
     hopperShellMat
   );
-  hopRearWall.position.set(0, 0.219, -0.099);
+  // 3.0 mm rear impact wall grown rearward; inner face stays at z = -98 mm.
+  hopRearWall.position.set(0, 0.219, -0.0995);
+  // External corner ribs at the 4 hopper corners (outside the ball bore).
+  const hopCornerRibGeo = trackGeo(new THREE.BoxGeometry(0.004, 0.06, 0.01));
+  [0.12, -0.12].forEach((rx) => {
+    [0.1, -0.094].forEach((rz) => {
+      const rib = new THREE.Mesh(hopCornerRibGeo, plaTrussDarkMat);
+      rib.position.set(rx, rz > 0 ? 0.2 : 0.215, rz);
+      hopperGroup.add(rib);
+    });
+  });
   const stripGeo = trackGeo(new THREE.BoxGeometry(0.012, 0.002, 0.076));
   [-0.072, -0.024, 0.024, 0.072].forEach((sx) => {
     const ds = new THREE.Mesh(stripGeo, petSheetMat);
@@ -1649,7 +1661,7 @@ export function createThingBotHG1(
   p05BarR.position.set(-0.075, 0.128, -0.1295);
   electronicsGroup.add(p05BarL, p05BarR);
 
-  // E01 Vented PLA Housing (3 mm bottom, vented side ribs, top snap cover 1.5 mm, open rear!)
+  // E01 Vented PLA Housing (3 mm bottom, vented side ribs, top snap cover 2.0 mm — PLA minimum 2.0 mm, open rear!)
   const e01Bottom = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.184, 0.003, 0.046)),
     plaTrussDarkMat

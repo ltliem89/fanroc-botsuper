@@ -70,7 +70,7 @@ export const ASSEMBLY_STEPS_10: AssemblyStepInfo[] = [
     code: 'G01',
     title: 'Gầm giàn PLA nguyên khối + Ống nhôm Ø10',
     material: 'PLA giàn + Ống nhôm Ø10 + Đệm EVA mũi',
-    wallMm: 'Giàn 2,0 mm (5 wall) · Vành chịu lực 3,0 mm (7 wall)',
+    wallMm: 'Giàn 2,0 mm (5 wall) · Vành/ray hông/thanh dưới băng, giữa, sau 3,0 mm (7 wall) · Boss vít 4–6 mm · Gân chéo cao 8–12 mm dày 2,0 mm',
     detail:
       'In một khối 275×265×~42 mm vừa bàn 300–400 mm (kể brim 8 mm = 291×281). Xỏ ống nhôm Ø10 qua thanh gầm giữa Y175, dán đệm cữ EVA mũi Y0 (X±126).',
     focusPreset: 'overview',
@@ -81,7 +81,7 @@ export const ASSEMBLY_STEPS_10: AssemblyStepInfo[] = [
     code: 'TT + Bánh',
     title: '2 Cassette động cơ vàng TT & Bánh lõi PLA Ø65×20',
     material: 'Cassette PLA 3 mm + Lốp cao su đen + Caster Ø25–30',
-    wallMm: 'Thành cassette 3,0 mm (7 wall) ôm thân hộp số TT 19,5×23,5',
+    wallMm: 'Thành cassette 3,0 mm (7 wall) ôm thân hộp số TT 19,5×23,5 · Boss vít 4–6 mm · Gân tam giác nối gầm',
     detail:
       'Lắp từng cassette TT (M1/M2) vào hông gầm bằng vít khóa xuống thanh gầm giữa, bánh lõi PLA rộng 20 mm bọc lốp cao su đen, lắp 4 caster bi Y80/Y240.',
     focusPreset: 'overview',
@@ -92,7 +92,7 @@ export const ASSEMBLY_STEPS_10: AssemblyStepInfo[] = [
     code: 'M4 Tời',
     title: 'Cụm tời đuôi (M4 + Đai 6:1 + Cóc Ø44)',
     material: 'Giá PLA 3 mm + Tang/cóc PLA + Đai GT2 16T:96T + Vít xuyên',
-    wallMm: 'Boss tời 3,0 mm + Vít M3/M4 xuyên qua má nhôm',
+    wallMm: 'Giá/cóc tời 3,0 mm · Boss trục/vít đặc quanh lỗ 4–6 mm + gân tam giác + Vít M3/M4 xuyên qua má nhôm',
     detail:
       'Lắp tời thấp ở đuôi Y256 Z52; trục vòng bi hai má nhôm (không cho trục nhựa TT chịu lực kéo dây tời). Thử cóc lò xo khóa chiều hạ.',
     focusPreset: 'climber',
@@ -102,8 +102,8 @@ export const ASSEMBLY_STEPS_10: AssemblyStepInfo[] = [
     step: 4,
     code: 'Băng 52°',
     title: 'Cụm băng 52° + Con lăn Ø60 + Tấm hớt PET B13',
-    material: '2 má băng PLA 2 mm + Trục thép Ø5 + Lõi PLA Ø34 bọc mút Ø60',
-    wallMm: 'Má băng 2,0 mm + Lỗ bi 625 (16,2–16,3 mm) + B13 PET 0,65 mm (vát Z1,5)',
+    material: '2 má băng PLA 3 mm + Trục thép Ø5 + Lõi PLA Ø34 bọc mút Ø60',
+    wallMm: 'Má đỡ con lăn/má băng 3,0 mm · Gối bi 625 đặc quanh lỗ 4–6 mm (lỗ 16,2–16,3 mm) · Gân tam giác + B13 PET 0,65 mm (vát Z1,5, PET giữ mỏng)',
     detail:
       'Đặt cụm băng từ trên xuống, lắp trục Ø5, puly Ø20, 2 đai (0,164 m/s · 3 cánh/s) + 8 cánh lược 25 mm, mui cong PET B10 và động cơ M3.',
     focusPreset: 'intake',
@@ -114,7 +114,7 @@ export const ASSEMBLY_STEPS_10: AssemblyStepInfo[] = [
     code: 'G02 / G03',
     title: 'Hai má sườn PLA giàn nguyên khối L/R',
     material: 'PLA khung giàn khoét lỗ (265×178×22 mm mỗi má)',
-    wallMm: 'Giàn/gân chéo 2,0 mm · Vành & boss cột/trục 3,0 mm',
+    wallMm: 'Má sườn 2,5–3,0 mm · Quanh trục/cột/vít 3,0 mm · Boss 4–6 mm · Gân chéo cao 8–12 mm dày 2,0 mm, bo gốc gân',
     detail:
       'Úp hai má sườn giàn (không cắt ghép đôi như bản 220 cũ) ôm trọn trục con lăn Y38 Z66, trục băng và các thanh giằng ngang.',
     focusPreset: 'overview',
@@ -125,7 +125,7 @@ export const ASSEMBLY_STEPS_10: AssemblyStepInfo[] = [
     code: 'Cột 15/12',
     title: '2 Cột nhôm 2 đoạn (15×15 dưới / 12×12 trên ≤600) & Giằng',
     material: 'Nhôm 15×15×1,2 + 12×12×1,2 chồng ≥120 mm + Chốt Ø5 & Kẹp R',
-    wallMm: 'Chân cột PLA 3,0 mm + 3 bu-lông M4 xuyên má sườn',
+    wallMm: 'Chân/giá cột PLA 3,0 mm · Boss bu-lông 4–6 mm · Gân tam giác + 3 bu-lông M4 xuyên má sườn',
     detail:
       'Lực treo đi hoàn toàn qua nhôm, chốt xuyên Ø5 và bu-lông xuyên — không treo xe bằng nhựa PLA hay ren nhiệt. Gắn cần X±40 và puly trên trọng tâm.',
     focusPreset: 'climber',
@@ -136,7 +136,7 @@ export const ASSEMBLY_STEPS_10: AssemblyStepInfo[] = [
     code: 'Khay PET',
     title: 'Khung khay PLA nguyên khối lót PET 0,8–1,0 mm',
     material: 'Khung giàn PLA 234×206×68 + Tấm lót PET trơn trong suốt',
-    wallMm: 'Thành khay PLA 2,0 mm + Rãnh lót PET + 4 vít tháo bụng',
+    wallMm: 'Thành khay chịu va + 4 góc 2,5–3,0 mm (tăng ra ngoài, lòng khay không hẹp) · Khung còn lại 2,0 mm · Gân góc + rãnh lót PET + 4 vít tháo bụng',
     detail:
       'Hạ khay từ trên xuống Z163→Z189 (dốc 7,2°). Bóng chỉ lăn trên PET trơn liền tấm (gờ lớp FDM 0,2 mm sẽ làm kẹt bóng); tháo 4 vít mở trọn bụng.',
     focusPreset: 'hopper',
@@ -147,7 +147,7 @@ export const ASSEMBLY_STEPS_10: AssemblyStepInfo[] = [
     code: 'S1/S4/S5',
     title: 'Máng 180 lót PET (S1/S3), Tay cờ (S4/S2) & Móc (S5)',
     material: '3× MG996R đen (S1/S4/S5) + 2× MG90S 9g (S2/S3) + Nhôm',
-    wallMm: 'Hốc MG996R 41,4×20,7 thành ≥2,4 mm có rãnh vít tai + Sừng 25T',
+    wallMm: 'Giá MG996R/tai máng/gốc tay cờ/gốc móc 3,0 mm · Hốc 41,4×20,7, boss/trụ vít 4–6 mm, gân tam giác, rãnh vít tai + Sừng 25T',
     detail:
       'Máng 180 lót PET + cửa S3 lật xuôi 90° (trục 52 mm trên đáy, cách miệng 20 mm). Tay cờ nhôm phải (494,5/500) + lò xo cân bằng. Tay S5 hai má X±23 (LEO 12°/NHẢ CÓC 2°) + móc 2 con lăn Ø30.',
     focusPreset: 'flagArm',
@@ -157,8 +157,8 @@ export const ASSEMBLY_STEPS_10: AssemblyStepInfo[] = [
     step: 9,
     code: 'P05 + E01/E02',
     title: 'Thanh sau P05 & Hộp mạch trượt khuất E01/E02',
-    material: 'PLA 2,0 mm (E01/E02) + Nắp che 1,5 mm + Thanh sau tháo nhanh',
-    wallMm: 'Vỏ E01 2,0 mm · Nắp snap/chốt 1,5 mm · Vùng Y192–246',
+    material: 'PLA 2,0 mm (E01/E02, nắp che, vách ngăn, che dây) + Thanh sau tháo nhanh',
+    wallMm: 'Vỏ E01 2,0 mm · Nắp snap/chốt 2,0 mm (PLA thấp nhất 2,0 mm) · Vùng Y192–246',
     detail:
       'Đặt gọn dưới khay đuôi (cách đáy khay ≥15 mm, chừa khe đuôi 11 mm ở Y255 cho dây tời). Khay trượt E02 rút sau có lưới rãnh 10 mm chia ngăn ThingBot, UBEC 6V, PS2, công tắc.',
     focusPreset: 'electronics',
@@ -217,7 +217,7 @@ export const ROBOT_SUBSYSTEMS: Record<string, RobotSubsystemSpec> = {
     dimensionsMm: 'Lõi PLA Ø34 bọc mút Ø60 rộng 240 (Y38 Z66) · Băng 52,0° (8 cánh 25 mm)',
     basis: 'Phải đo thật',
     summary:
-      'Lõi con lăn PLA Ø34 dài 240 mm xỏ trục thép Ø5 (~280 mm) + bọc mút/silicone Ø60 (khe 36 mm). Trục phụ Ø5 Y72 Z128 dẫn đai tròn PU Ø3 chéo xuống con lăn (đảo chiều quay). Hai má băng 2 mm tách rời lòng 196±2 mm lắp ổ 625, đai GT2 216 răng, 8 cánh lược 25 mm, tấm hớt B13 PET và mui cong PET B10 cách quỹ đạo bóng ≥8 mm.',
+      'Lõi con lăn PLA Ø34 dài 240 mm xỏ trục thép Ø5 (~280 mm) + bọc mút/silicone Ø60 (khe 36 mm). Trục phụ Ø5 Y72 Z128 dẫn đai tròn PU Ø3 chéo xuống con lăn (đảo chiều quay). Hai má băng 3,0 mm tách rời (gối bi 4–6 mm, gân tam giác) lòng 196±2 mm lắp ổ 625, đai GT2 216 răng, 8 cánh lược 25 mm, tấm hớt B13 PET và mui cong PET B10 cách quỹ đạo bóng ≥8 mm.',
     criticalChecks: [
       'Không in khung băng kín — phải tách L/R mới lồng được trục, ổ bi và căng đai ±11 mm',
       'Lòng băng chuẩn 196 ± 2 mm (tránh 205 mm dễ kẹt 5 bóng bắc cầu) & đai tròn PU Ø3 bắt chéo',
@@ -233,7 +233,7 @@ export const ROBOT_SUBSYSTEMS: Record<string, RobotSubsystemSpec> = {
     dimensionsMm: 'Khay 234×206×68 (Z163→189) · Máng 180 lót PET · Cửa trục 52 mm lật 90°',
     basis: 'Phải đo thật',
     summary:
-      'Khung khay PLA nguyên khối (thành 2 mm, tháo 4 vít mở trọn bụng) lót tấm PET 0,8–1,0 mm liền mạch từ khay sang cổ 96 mm và lòng máng 180 mm. S1 dùng MG996R đen có đai GT2 tăng tốc 1,25:1 (giải quyết góc quét ~120° < 132,9°). Cửa S3 cách miệng 20 mm (tâm bóng 40 mm), trục cao 52 mm dùng MG90S lật xuôi đủ 90° mở khe 50–55 mm.',
+      'Khung khay PLA nguyên khối (thành chịu va + 4 góc 2,5–3,0 mm tăng ra ngoài, khung còn lại 2,0 mm, lòng khay/đường bóng không hẹp, tháo 4 vít mở trọn bụng) lót tấm PET 0,8–1,0 mm liền mạch từ khay sang cổ 96 mm và lòng máng 180 mm. S1 dùng MG996R đen có đai GT2 tăng tốc 1,25:1 (giải quyết góc quét ~120° < 132,9°). Cửa S3 cách miệng 20 mm (tâm bóng 40 mm), trục cao 52 mm dùng MG90S lật xuôi đủ 90° mở khe 50–55 mm.',
     criticalChecks: [
       'Kiểm tra góc quét thật của MG996R trước khi in má đỡ S1 (1,25:1 GT2 hoặc 1:1 nếu đo ≥145°)',
       'Đủ 5 nấc S1 (Thu −88° / R3 9,3° / R2 25° / Cháy 42,7° / R1 44,9°), túi 48 mm & váy 13 mm',
