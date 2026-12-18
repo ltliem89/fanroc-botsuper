@@ -8,6 +8,7 @@ import {
   S4_FLAG_ANGLES_DEG,
   S5_HOOK_ANGLES_DEG,
   type RobotRigState,
+  type TransitBallVisual,
 } from '../three/robotHG1';
 import {
   createFanrocArena,
@@ -23,6 +24,8 @@ export type CameraPreset =
   | 'hopper'
   | 'flagArm'
   | 'climber'
+  | 'electronics'
+  | 'battery'
   | 'chase'
   | 'precision';
 
@@ -171,7 +174,7 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.16;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(isSoftwareGl ? 0.65 : Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.setSize(
@@ -424,6 +427,7 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
       m4WinchSpool: 0,
       hasFlagLoaded: true,
       carriedBalls: [] as BallColor[],
+      transitBalls: [] as TransitBallVisual[],
       matchPhase: 'idle' as 'idle' | 'standby10s' | 'running' | 'ended',
       standbySec: 0,
       timeRemainingSec: 180,
@@ -470,6 +474,7 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
       sim.m4WinchSpool = 0;
       sim.hasFlagLoaded = true;
       sim.carriedBalls = [];
+      sim.transitBalls = [];
       sim.climbZone = 'none';
       sim.prevClimbZone = 'none';
       sim.p12Warnings = 0;
@@ -577,6 +582,12 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
         } else if (preset === 'climber') {
           _camTargetPos.set(0.48, 0.56, -0.46);
           _camTargetLook.set(0, 0.42, -0.06);
+        } else if (preset === 'electronics') {
+          _camTargetPos.set(-0.34, 0.25, -0.45);
+          _camTargetLook.set(0, 0.085, -0.1);
+        } else if (preset === 'battery') {
+          _camTargetPos.set(0.3, 0.16, -0.42);
+          _camTargetLook.set(0, 0.032, -0.075);
         } else {
           _camTargetPos.set(-0.62, 0.54, 0.72);
           _camTargetLook.set(0, 0.26, 0);
@@ -616,7 +627,9 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
       if (disposed) return;
       const now = performance.now();
       const rawDt = (now - lastTime) / 1000;
-      const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
+      const totalDt = Math.min(Math.max(rawDt, 0.001), 0.36);
+      const substeps = totalDt > 0.04 ? Math.min(10, Math.ceil(totalDt / 0.036)) : 1;
+      const dt = totalDt / substeps;
       lastTime = now;
 
       fpsAccum += rawDt;
@@ -637,7 +650,7 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
       (scene.fog as THREE.FogExp2).density = isArena ? 0.038 : 0.065;
 
       if (sim.alertTimer > 0) {
-        sim.alertTimer -= dt;
+        sim.alertTimer -= totalDt;
         if (sim.alertTimer <= 0) sim.lastAlert = null;
       }
 
@@ -649,7 +662,22 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
         robot.root.rotation.set(0, 0, 0);
         contactShadow.position.set(0, 0.002, 0);
         contactShadowMat.opacity = 0.52;
-        robot.updateKinematics(cadRigRef.current, dt);
+        const curCad = cadRigRef.current;
+        if (curCad.m3IntakeSpin > 0 && curCad.transitBalls.length === 0) {
+          const tCycle = (now * 0.00075) % 1;
+          robot.updateKinematics(
+            {
+              ...curCad,
+              transitBalls: [
+                { progress: tCycle, color: 'blue' },
+                { progress: (tCycle + 0.5) % 1, color: 'orange' },
+              ],
+            },
+            dt
+          );
+        } else {
+          robot.updateKinematics(curCad, dt);
+        }
 
         const sel = selectedSubRef.current;
         for (const m of robot.rig.interactableMeshes) {
@@ -668,26 +696,30 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
           if (mat && 'emissive' in mat) mat.emissive.setHex(0x000000);
         }
 
-        if (sim.matchPhase === 'standby10s') {
-          sim.standbySec -= dt;
-          if (sim.standbySec <= 0) {
-            sim.standbySec = 0;
-            sim.matchPhase = 'running';
-            setAlert('BẮT ĐẦU 3 PHÚT THI ĐẤU!');
-          }
-        } else if (sim.matchPhase === 'running') {
-          sim.timeRemainingSec -= dt;
-          if (sim.timeRemainingSec <= 0) {
-            sim.timeRemainingSec = 0;
-            sim.matchPhase = 'ended';
-            setAlert('HẾT GIỜ! Kiểm tra điểm trận và trạng thái thang.');
-          }
-        }
+        let lastWinchDir: -1 | 0 | 1 = 0;
 
-        const sinY = Math.sin(sim.yaw);
-        const cosY = Math.cos(sim.yaw);
+        for (let sub = 0; sub < substeps; sub++) {
+          if (sim.matchPhase === 'standby10s') {
+            sim.standbySec -= dt;
+            if (sim.standbySec <= 0) {
+              sim.standbySec = 0;
+              sim.matchPhase = 'running';
+              setAlert('BẮT ĐẦU 3 PHÚT THI ĐẤU!');
+            }
+          } else if (sim.matchPhase === 'running') {
+            sim.timeRemainingSec -= dt;
+            if (sim.timeRemainingSec <= 0) {
+              sim.timeRemainingSec = 0;
+              sim.matchPhase = 'ended';
+              setAlert('HẾT GIỜ! Kiểm tra điểm trận và trạng thái thang.');
+            }
+          }
 
-        while (actionQueueRef.current.length > 0) {
+          const sinY = Math.sin(sim.yaw);
+          const cosY = Math.cos(sim.yaw);
+
+          if (sub === 0) {
+            while (actionQueueRef.current.length > 0) {
           const act = actionQueueRef.current.shift()!;
           if (act === 's1_up') {
             if (sim.s4FlagStep >= 3) {
@@ -779,7 +811,8 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
             sim.m3Spin = 0;
             setAlert('Thu an toàn: Đã đóng cửa S3, thu máng S1, thu tay cờ & dừng M3.');
           }
-        }
+            }
+          }
 
         // Continuous Held-Key Driving Input (WASD + Arrows)
         const vIn = virtualInputRef.current;
@@ -915,10 +948,11 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
         }
 
         // M4 Winch Control: T hoists (Shift+T or virtual winchDir=-1 lowers ratchet)
-        let winchDir = vIn.winchDir;
+        let winchDir: -1 | 0 | 1 = vIn.winchDir;
         if (keys['KeyT']) {
           winchDir = slowMode ? -1 : 1;
         }
+        lastWinchDir = winchDir;
 
         if (winchDir > 0) {
           if (!sim.hookLatchedOnBar) {
@@ -927,7 +961,7 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
             }
           } else if (sim.s5HookStep > 1) {
             if (!sim.lastAlert) {
-              setAlert('Khóa liên động: Nhấn 6 đưa S5 về RÚT chạng ba trước khi giữ T tời nâng!');
+              setAlert('Khóa liên động: Nhấn 6 đưa S5 về LEO 12° trước khi giữ T tời nâng!');
             }
           } else if (sim.m3Spin !== 0 || sim.s1TiltStep !== 0) {
             if (!sim.lastAlert) {
@@ -1053,15 +1087,72 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
         sim.leftWheelAngle += ((activeLin - activeAng * 0.122) * dt) / 0.0325;
         sim.rightWheelAngle += ((activeLin + activeAng * 0.122) * dt) / 0.0325;
 
+        // Progress animated balls along Ø60 -> 52° conveyor -> PET hopper (or reverse out on U)
+        if (sim.transitBalls.length > 0 && (sim.m3Spin > 0.15 || sim.m3Spin < -0.15)) {
+          for (let i = sim.transitBalls.length - 1; i >= 0; i--) {
+            const tb = sim.transitBalls[i];
+            if (sim.m3Spin > 0.15) {
+              tb.progress += dt * 2.2;
+              if (tb.progress >= 1) {
+                sim.transitBalls.splice(i, 1);
+                if (sim.carriedBalls.length < 10) {
+                  sim.carriedBalls.push(tb.color);
+                }
+              }
+            } else {
+              tb.progress -= dt * 2.6;
+              if (tb.progress <= 0) {
+                sim.transitBalls.splice(i, 1);
+                arena.dropBallAtIntake(tb.color, sim.x, sim.y, sim.z, sim.yaw);
+              }
+            }
+          }
+        }
+
         const shakeOffsetX = sim.shakeTimer > 0 ? Math.sin(now * 0.08) * 0.005 : 0;
         robot.root.position.set(sim.x + shakeOffsetX, sim.y, sim.z);
         robot.root.rotation.set(0, sim.yaw, 0);
         contactShadow.position.set(sim.x, 0.002, sim.z);
         contactShadowMat.opacity = Math.max(0.18, 0.52 - sim.y * 2.5);
 
+          sim.score = arena.updateBallsAndScore(
+            dt,
+            sim.x,
+            sim.y,
+            sim.z,
+            sim.yaw,
+            sim.m3Spin,
+            sim.s1TiltStep,
+            sim.s3GateOpen,
+            sim.carriedBalls,
+            sim.climbZone,
+            sim.p12Warnings,
+            sim.p12Penalties,
+            sim.s02YellowCards,
+            sim.hopperJammed,
+            () => {
+              sim.settleWaitTimer = 0.85;
+              // Funnel bridging risk (2,4D throat) if packed with >= 9 balls
+              if (sim.carriedBalls.length >= 9 && !sim.hopperJammed && Math.random() < 0.28) {
+                sim.hopperJammed = true;
+                setAlert('Bóng bắc cầu ở cổ phễu 96 mm! Bấm phím B để lắc bóng nhả kẹt.');
+              }
+            },
+            sim.transitBalls.length,
+            (capturedColor) => {
+              if (sim.carriedBalls.length + sim.transitBalls.length < 10) {
+                sim.transitBalls.push({ progress: 0.02, color: capturedColor });
+              }
+            }
+          );
+        } // end physics substeps
+
         robot.updateKinematics(
           {
             explodeFactor: 0,
+            assemblyStep: 10,
+            electronicsDrawerOut: false,
+            batterySlideMm: 214,
             s1TiltStep: sim.s1TiltStep,
             s2ClampOpen: sim.s2ClampOpen,
             s3GateOpen: sim.s3GateOpen,
@@ -1071,44 +1162,21 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
             hookWorldPos: sim.hookWorldPos,
             m3IntakeSpin: sim.m3Spin,
             m4WinchSpool: sim.m4WinchSpool,
+            winchLowering: lastWinchDir < 0,
             hasFlagLoaded: sim.hasFlagLoaded,
             carriedBallColors: sim.carriedBalls,
+            transitBalls: sim.transitBalls,
             leftWheelAngle: sim.leftWheelAngle,
             rightWheelAngle: sim.rightWheelAngle,
             showRuleCage: false,
             xrayHopper: false,
             selectedSubsystem: null,
           },
-          dt
-        );
-
-        sim.score = arena.updateBallsAndScore(
-          dt,
-          sim.x,
-          sim.y,
-          sim.z,
-          sim.yaw,
-          sim.m3Spin,
-          sim.s1TiltStep,
-          sim.s3GateOpen,
-          sim.carriedBalls,
-          sim.climbZone,
-          sim.p12Warnings,
-          sim.p12Penalties,
-          sim.s02YellowCards,
-          sim.hopperJammed,
-          () => {
-            sim.settleWaitTimer = 0.85;
-            // Funnel bridging risk (2,4D throat) if packed with >= 9 balls
-            if (sim.carriedBalls.length >= 9 && !sim.hopperJammed && Math.random() < 0.28) {
-              sim.hopperJammed = true;
-              setAlert('Bóng bắc cầu ở cổ phễu 96 mm! Bấm phím B để lắc bóng nhả kẹt.');
-            }
-          }
+          totalDt
         );
       }
 
-      updateCamera(dt, isArena);
+      updateCamera(totalDt, isArena);
       controls.update();
       renderer.render(scene, camera);
 
@@ -1117,7 +1185,7 @@ export const ThingBotViewport3D: React.FC<ThingBotViewport3DProps> = ({
         setSceneReady(true);
       }
 
-      telemetryTimer += dt;
+      telemetryTimer += totalDt;
       if (telemetryTimer >= 0.08) {
         telemetryTimer = 0;
 

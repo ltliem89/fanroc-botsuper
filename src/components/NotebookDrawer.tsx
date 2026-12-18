@@ -21,8 +21,8 @@ export const NotebookDrawer: React.FC<NotebookDrawerProps> = ({
   telemetry,
 }) => {
   const [tab, setTab] = useState<'log' | 'ports'>('log');
-  const [version, setVersion] = useState('HG-1 Laser Mica v1.0');
-  const [capability, setCapability] = useState('Con lăn Ø60 + Băng 52° / Máng 180 mm');
+  const [version, setVersion] = useState('HG-1 In 3D PLA v1.0');
+  const [capability, setCapability] = useState('Coupon + Gầm giàn G01 / Khay-máng lót PET');
   const [trials, setTrials] = useState(10);
   const [passes, setPasses] = useState(8);
   const [avgTimeSec, setAvgTimeSec] = useState(7.5);
@@ -292,11 +292,11 @@ export const NotebookDrawer: React.FC<NotebookDrawerProps> = ({
 
           <div className="p-3.5 rounded-lg bg-slate-900/70 border border-white/10 text-xs text-slate-300 space-y-1">
             <div className="font-semibold text-slate-100">
-              Thông số nạp code khởi đầu (Mục 3.7 — phải đo thật kit)
+              Thông số nạp code & kiểm tra điện khởi đầu (phải đo kit thật)
             </div>
             <div>Chân PS2 mặc định (đối chiếu mạch): DAT=7 · CMD=2 · SEL=10 · CLK=6</div>
-            <div>S1 (THU/R3/R2/Cháy/R1): 2380 / 1407 / 1250 / 1073 / 1051 µs</div>
-            <div>S3: 1400/2000 µs (xung 250/500 ms, chờ lắng 900 ms) · S4 đai 1,8:1 · S5 RÚT mới tời</div>
+            <div>Nguồn 2S 18650 (8,4V đầy): kiểm UBEC 6V cho 3×MG996R + 2×MG90S · giới hạn PWM TT nếu chạy 2S</div>
+            <div>S1 (THU/R3/R2/Cháy/R1): 2380/1407/1250/1073/1051 µs (đai 1,25:1 nếu góc &lt;135°) · S3: 1400/2000 µs</div>
           </div>
         </div>
       )}

@@ -17,10 +17,10 @@ interface AdvisorResponse {
 }
 
 const PRESET_QUESTIONS = [
-  'Vì sao cửa S3 đặt gần miệng máng 180 mm (cách 20 mm) + váy 13 mm tạo túi 48 mm và bỏ nỉ/gờ?',
-  'Cách thử nguyên mẫu con lăn Ø60 (khe 36 mm) + tấm hớt B13 + băng 52° (8 cánh 25 mm) + mui cong B10?',
-  'Xử lý rủi ro mặt lộ Rãnh 2 chỉ 29 mm (< bóng Ø40), trình tự chờ lắng 0,9s rồi lùi 60–80 mm, và chân cờ côn 494,5/500?',
-  'Tính lực kéo tời 2:1 + đai 6:1 ở 3,09 kg ước (nâng 70–84 mm), cóc hãm Ø44 và chiến thuật 3 lượt + cờ + Nước?',
+  'Tại sao bản in 3D PLA khổ 300–400 mm dùng gầm giàn G01 + cassette TT + lót PET cho khay/máng 180 thay vì in đặc?',
+  'Cách kiểm tra quá áp 2S 18650 (8,4V) với MG996R/MG90S/TT, lắp UBEC 6V trong hộp trượt E02 và cân pin E03 tại X0?',
+  'Vì sao máng S1 MG996R mặc định cần đai GT2 1,25:1 (~120° → 133°) và cách in test coupon hốc 41,4×20,7 trước khi in G01?',
+  'Tính lực kéo tời 2:1 + đai 6:1 khi xe PLA ước ~2,70 kg, lực treo qua cột nhôm/vít xuyên và chiến thuật 3 lượt + cờ + Nước?',
 ];
 
 export const AdvisorDrawer: React.FC<AdvisorDrawerProps> = ({

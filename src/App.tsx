@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Play,
   RotateCcw,
@@ -27,6 +29,7 @@ import { InspectionDrawer } from './components/InspectionDrawer';
 import { NotebookDrawer } from './components/NotebookDrawer';
 import { AdvisorDrawer } from './components/AdvisorDrawer';
 import {
+  ASSEMBLY_STEPS_10,
   DEFAULT_NOTEBOOK_ENTRIES,
   ROBOT_SUBSYSTEMS,
   type NotebookEntry,
@@ -35,8 +38,8 @@ import type { RobotRigState } from './three/robotHG1';
 
 import * as THREE from 'three';
 
-const STORAGE_CHECKS_KEY = 'thingbot_hg1_checks_v2';
-const STORAGE_NOTEBOOK_KEY = 'thingbot_hg1_notebook_v2';
+const STORAGE_CHECKS_KEY = 'thingbot_hg1_checks_v3';
+const STORAGE_NOTEBOOK_KEY = 'thingbot_hg1_notebook_v3';
 
 const INITIAL_TELEMETRY: LiveTelemetry = {
   mode: 'cad',
@@ -89,7 +92,7 @@ const TILT_STEP_LABELS = [
 
 const S1_SHORT_LABELS = ['Thu', 'R3', 'R2', 'Cháy', 'R1'];
 const S4_STEP_LABELS = ['Chạy', 'Leo', 'Tiếp cận', 'Trước', 'Cắm'];
-const S5_STEP_LABELS = ['Thu', 'Rút', 'Đặt', 'Giơ'];
+const S5_STEP_LABELS = ['Thu 28°', 'Leo 12°', 'Đặt 56°', 'Giơ 72°'];
 
 const CLIMB_LABELS: Record<string, string> = {
   none: 'Chưa móc',
@@ -126,6 +129,9 @@ export default function App() {
 
   const [cadRig, setCadRig] = useState<RobotRigState>({
     explodeFactor: 0,
+    assemblyStep: 10,
+    electronicsDrawerOut: false,
+    batterySlideMm: 214,
     s1TiltStep: 0,
     s2ClampOpen: 0,
     s3GateOpen: 0,
@@ -137,6 +143,7 @@ export default function App() {
     m4WinchSpool: 0,
     hasFlagLoaded: true,
     carriedBallColors: ['orange', 'orange', 'orange', 'orange', 'blue', 'blue', 'blue', 'blue'],
+    transitBalls: [],
     leftWheelAngle: 0,
     rightWheelAngle: 0,
     showRuleCage: true,
@@ -180,6 +187,7 @@ export default function App() {
 
   const [telemetry, setTelemetry] = useState<LiveTelemetry>(INITIAL_TELEMETRY);
   const [slowModeUi, setSlowModeUi] = useState(false);
+  const [intakeLatchUi, setIntakeLatchUi] = useState(false);
 
   const virtualInputRef = useRef<VirtualGamepadInput>({
     throttle: 0,
@@ -281,7 +289,15 @@ export default function App() {
           });
           setCameraTriggerId((n) => n + 1);
         } else {
-          const cadOrder: CameraPreset[] = ['overview', 'intake', 'hopper', 'flagArm', 'climber'];
+          const cadOrder: CameraPreset[] = [
+            'overview',
+            'intake',
+            'hopper',
+            'flagArm',
+            'climber',
+            'electronics',
+            'battery',
+          ];
           setCameraPreset((cur) => {
             const idx = cadOrder.indexOf(cur);
             return cadOrder[(idx + 1) % cadOrder.length];
@@ -306,13 +322,27 @@ export default function App() {
     setSelectedSubsystem(subId);
     const presetMap: Record<string, CameraPreset> = {
       chassis: 'overview',
-      power: 'overview',
+      power: 'electronics',
       intake: 'intake',
       hopper: 'hopper',
       flagArm: 'flagArm',
       climber: 'climber',
     };
     triggerCamera(presetMap[subId] ?? 'overview');
+  };
+
+  const activeAssemblyInfo =
+    ASSEMBLY_STEPS_10.find((s) => s.step === cadRig.assemblyStep) ??
+    ASSEMBLY_STEPS_10[ASSEMBLY_STEPS_10.length - 1];
+
+  const selectAssemblyStep = (nextStep: number) => {
+    const clamped = Math.max(1, Math.min(10, nextStep));
+    const info = ASSEMBLY_STEPS_10.find((s) => s.step === clamped);
+    setCadRig((r) => ({ ...r, assemblyStep: clamped }));
+    if (info) {
+      setSelectedSubsystem(info.subsystemId);
+      triggerCamera(clamped === 10 && cadRig.assemblyStep === 10 ? 'overview' : info.focusPreset);
+    }
   };
 
   const orangeCount = telemetry.carriedBalls.filter((c) => c === 'orange').length;
@@ -760,11 +790,61 @@ export default function App() {
 
         <div className="p-3 rounded-xl bg-[#0F141C]/[0.9] border border-white/12 shadow-2xl">
           {mode === 'cad' ? (
-            <div className="space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-[210px]">
+            <div className="space-y-2">
+              {/* Row 1: 10-Step 3D-Print Assembly Mode */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[11px] font-medium text-amber-300 whitespace-nowrap mr-0.5">
+                    Tháo lắp 10 bước:
+                  </span>
+                  <button
+                    onClick={() => selectAssemblyStep(cadRig.assemblyStep - 1)}
+                    disabled={cadRig.assemblyStep <= 1}
+                    aria-label="Bước trước"
+                    className="p-1 rounded bg-slate-900 border border-white/10 text-slate-300 hover:text-white disabled:opacity-35"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  </button>
+                  {ASSEMBLY_STEPS_10.map((st) => (
+                    <button
+                      key={st.step}
+                      onClick={() => selectAssemblyStep(st.step)}
+                      title={`${st.step}. ${st.title}`}
+                      className={`w-6 h-6 rounded text-[11px] font-mono-tabular transition-colors ${
+                        cadRig.assemblyStep === st.step
+                          ? 'bg-amber-500 text-slate-950 font-bold'
+                          : st.step < cadRig.assemblyStep
+                            ? 'bg-slate-800 text-sky-300 border border-sky-500/30 hover:bg-slate-700'
+                            : 'bg-slate-900 text-slate-500 border border-white/10 hover:text-slate-300'
+                      }`}
+                    >
+                      {st.step}
+                    </button>
+                  ))}
+                  <button
+                    onClick={() => selectAssemblyStep(cadRig.assemblyStep + 1)}
+                    disabled={cadRig.assemblyStep >= 10}
+                    aria-label="Bước tiếp"
+                    className="p-1 rounded bg-slate-900 border border-white/10 text-slate-300 hover:text-white disabled:opacity-35"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="text-[11px] text-slate-300 truncate max-w-[440px]">
+                  <span className="font-mono-tabular font-semibold text-sky-300">
+                    B{activeAssemblyInfo.step} ({activeAssemblyInfo.code})
+                  </span>
+                  <span className="mx-1.5 text-slate-500">·</span>
+                  <span className="text-slate-100">{activeAssemblyInfo.title}</span>
+                </div>
+              </div>
+
+              {/* Row 2: Explode, Rule Cage, X-Ray, E02 Drawer, E03 Battery Slider & Camera Presets */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2">
                   <span className="text-xs font-medium text-slate-300 whitespace-nowrap">
-                    Tách cụm CAD
+                    Tách cụm
                   </span>
                   <input
                     type="range"
@@ -777,9 +857,9 @@ export default function App() {
                         explodeFactor: Number(e.target.value) / 100,
                       }))
                     }
-                    className="cad-slider w-28"
+                    className="cad-slider w-20"
                   />
-                  <span className="font-mono-tabular text-xs text-amber-400 w-9">
+                  <span className="font-mono-tabular text-xs text-amber-400 w-8">
                     {Math.round(cadRig.explodeFactor * 100)}%
                   </span>
                 </div>
@@ -789,38 +869,83 @@ export default function App() {
                     onClick={() =>
                       setCadRig((r) => ({ ...r, showRuleCage: !r.showRuleCage }))
                     }
-                    className={`px-2.5 py-1 text-xs rounded-md border transition-colors whitespace-nowrap flex items-center gap-1.5 ${
+                    className={`px-2 py-1 text-xs rounded-md border transition-colors whitespace-nowrap flex items-center gap-1 ${
                       cadRig.showRuleCage
                         ? 'bg-sky-950/80 border-sky-500/50 text-sky-200'
                         : 'bg-slate-900 border-white/10 text-slate-400 hover:text-white'
                     }`}
                   >
                     <Box className="w-3.5 h-3.5" />
-                    <span>Dưỡng luật 300×300×850 / 500 mm (Xe: 275×265×675)</span>
+                    <span>Dưỡng 300×300×850 (PLA ~2,70 kg)</span>
                   </button>
 
                   <button
                     onClick={() =>
                       setCadRig((r) => ({ ...r, xrayHopper: !r.xrayHopper }))
                     }
-                    className={`px-2.5 py-1 text-xs rounded-md border transition-colors whitespace-nowrap ${
+                    className={`px-2 py-1 text-xs rounded-md border transition-colors whitespace-nowrap ${
                       cadRig.xrayHopper
                         ? 'bg-amber-500/20 border-amber-500/50 text-amber-200'
                         : 'bg-slate-900 border-white/10 text-slate-400 hover:text-white'
                     }`}
                   >
-                    Khay trong suốt
+                    Khay PET trong
                   </button>
+
+                  <button
+                    onClick={() => {
+                      const nextOut = !cadRig.electronicsDrawerOut;
+                      setCadRig((r) => ({
+                        ...r,
+                        assemblyStep: Math.max(9, r.assemblyStep),
+                        electronicsDrawerOut: nextOut,
+                      }));
+                      if (nextOut) {
+                        setSelectedSubsystem('power');
+                        triggerCamera('electronics');
+                      }
+                    }}
+                    className={`px-2 py-1 text-xs rounded-md border transition-colors whitespace-nowrap ${
+                      cadRig.electronicsDrawerOut
+                        ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200 font-semibold'
+                        : 'bg-slate-900 border-white/10 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Rút hộp E02
+                  </button>
+
+                  <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-900 border border-white/10">
+                    <span className="text-[11px] text-slate-300 whitespace-nowrap">
+                      Pin E03 Y{cadRig.batterySlideMm}:
+                    </span>
+                    <input
+                      type="range"
+                      min={190}
+                      max={238}
+                      step={2}
+                      value={cadRig.batterySlideMm}
+                      onChange={(e) => {
+                        setCadRig((r) => ({
+                          ...r,
+                          assemblyStep: 10,
+                          batterySlideMm: Number(e.target.value),
+                        }));
+                        setSelectedSubsystem('power');
+                      }}
+                      className="cad-slider w-16"
+                    />
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-1 p-1 bg-slate-900 rounded-lg border border-white/10 overflow-x-auto">
                   {(
                     [
                       ['overview', 'Tổng thể', null],
-                      ['intake', 'Con lăn Ø60 & Băng 52°', 'intake'],
-                      ['hopper', 'Khay & Máng 180', 'hopper'],
+                      ['intake', 'Băng 52° & Ø60', 'intake'],
+                      ['hopper', 'Khay PET & Máng', 'hopper'],
                       ['flagArm', 'Tay cờ S4', 'flagArm'],
-                      ['climber', 'Cột lồng & Tời 2:1', 'climber'],
+                      ['climber', 'Cột & Tời 2:1', 'climber'],
+                      ['electronics', 'Hộp E01/E02 & Pin', 'power'],
                     ] as const
                   ).map(([preset, label, sub]) => (
                     <button
@@ -829,7 +954,7 @@ export default function App() {
                         triggerCamera(preset);
                         if (sub) setSelectedSubsystem(sub);
                       }}
-                      className={`px-2.5 py-1 text-xs rounded whitespace-nowrap transition-colors ${
+                      className={`px-2 py-1 text-xs rounded whitespace-nowrap transition-colors ${
                         cameraPreset === preset
                           ? 'bg-amber-500 text-slate-950 font-semibold'
                           : 'text-slate-300 hover:text-white'
@@ -1072,17 +1197,30 @@ export default function App() {
 
                 <div className="flex items-center gap-1 flex-wrap">
                   <button
-                    onPointerDown={() => (virtualInputRef.current.intakeDir = 1)}
-                    onPointerUp={() => (virtualInputRef.current.intakeDir = 0)}
-                    onPointerLeave={() => (virtualInputRef.current.intakeDir = 0)}
-                    className="px-2.5 py-1.5 rounded bg-sky-600 hover:bg-sky-500 text-white font-medium whitespace-nowrap active:scale-95"
+                    onClick={() => {
+                      const next = !intakeLatchUi;
+                      setIntakeLatchUi(next);
+                      virtualInputRef.current.intakeDir = next ? 1 : 0;
+                    }}
+                    className={`px-2.5 py-1.5 rounded font-medium whitespace-nowrap active:scale-95 border transition-colors ${
+                      intakeLatchUi
+                        ? 'bg-sky-500 text-slate-950 border-sky-300 font-semibold'
+                        : 'bg-sky-600 hover:bg-sky-500 text-white border-sky-500'
+                    }`}
                   >
-                    Hút (Space)
+                    {intakeLatchUi ? 'Đang hút M3' : 'Hút (Space)'}
                   </button>
                   <button
-                    onPointerDown={() => (virtualInputRef.current.intakeDir = -1)}
+                    onPointerDown={() => {
+                      setIntakeLatchUi(false);
+                      virtualInputRef.current.intakeDir = -1;
+                    }}
                     onPointerUp={() => (virtualInputRef.current.intakeDir = 0)}
-                    onPointerLeave={() => (virtualInputRef.current.intakeDir = 0)}
+                    onPointerLeave={() => {
+                      if (virtualInputRef.current.intakeDir === -1) {
+                        virtualInputRef.current.intakeDir = 0;
+                      }
+                    }}
                     className="px-2 py-1.5 rounded bg-slate-900 hover:bg-slate-800 border border-white/10 text-slate-300 whitespace-nowrap"
                   >
                     Đảo (U)

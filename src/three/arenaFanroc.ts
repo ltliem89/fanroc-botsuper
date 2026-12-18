@@ -72,6 +72,13 @@ export interface FanrocArena {
   ballInstancedMesh: THREE.InstancedMesh;
   spawnEffect: (x: number, y: number, z: number, colorHex: number) => void;
   resetMatchBalls: (scatterMode: 'dispenser' | 'ready') => void;
+  dropBallAtIntake: (
+    color: BallColor,
+    robotX: number,
+    robotY: number,
+    robotZ: number,
+    robotYaw: number
+  ) => void;
   updateBallsAndScore: (
     dt: number,
     robotX: number,
@@ -87,7 +94,9 @@ export interface FanrocArena {
     p12Penalties: number,
     s02YellowCards: number,
     hopperJammed: boolean,
-    onBallEjected?: (color: BallColor) => void
+    onBallEjected?: (color: BallColor) => void,
+    transitCount?: number,
+    onBallCaptured?: (color: BallColor) => void
   ) => MatchScoreSnapshot;
   tryPlantFlagOnNearestMountain: (tipX: number, tipY: number, tipZ: number) => boolean;
   getMountainAt: (x: number, z: number) => { idx: number; tier: 0 | 1 | 2 | 3; topY: number; edgeDist: number };
@@ -682,6 +691,31 @@ export function createFanrocArena(
     return false;
   };
 
+  const dropBallAtIntake = (
+    color: BallColor,
+    robotX: number,
+    robotY: number,
+    robotZ: number,
+    robotYaw: number
+  ) => {
+    const freeBall =
+      balls.find((b) => !b.active && b.color === color) ??
+      balls.find((b) => !b.active);
+    if (!freeBall) return;
+    const sinY = Math.sin(robotYaw);
+    const cosY = Math.cos(robotYaw);
+    freeBall.active = true;
+    freeBall.color = color;
+    freeBall.chutePlacedTimer = 0;
+    freeBall.x = robotX + sinY * 0.165;
+    freeBall.z = robotZ + cosY * 0.165;
+    freeBall.y = robotY + BALL_RADIUS + 0.004;
+    freeBall.vx = sinY * 0.38;
+    freeBall.vz = cosY * 0.38;
+    freeBall.vy = 0;
+    syncBallInstances();
+  };
+
   const updateBallsAndScore = (
     dt: number,
     robotX: number,
@@ -697,7 +731,9 @@ export function createFanrocArena(
     p12Penalties: number,
     s02YellowCards: number,
     hopperJammed: boolean,
-    onBallEjected?: (color: BallColor) => void
+    onBallEjected?: (color: BallColor) => void,
+    transitCount = 0,
+    onBallCaptured?: (color: BallColor) => void
   ): MatchScoreSnapshot => {
     const safeDt = Math.min(dt, 0.04);
     const sinY = Math.sin(robotYaw);
@@ -927,31 +963,66 @@ export function createFanrocArena(
       }
 
       // Intake Ø60 Roller (36 mm clearance under roller -> balls roll UNDER it into 52° conveyor)
-      if (robotY < 0.04) {
-        const dxIntake = b.x - intakeX;
-        const dzIntake = b.z - intakeZ;
-        const distIntake = Math.hypot(dxIntake, dzIntake);
-        if (m3Spin > 0.15 && carriedBalls.length < 10 && distIntake < 0.15 && b.y < 0.085) {
+      // plus OBB chassis collision so floor balls never clip into PLA side trusses or rear bay
+      if (robotY < 0.04 && b.y < 0.095) {
+        const dxR = b.x - robotX;
+        const dzR = b.z - robotZ;
+        const fwdLocal = dxR * sinY + dzR * cosY;
+        const latLocal = dxR * cosY - dzR * sinY;
+        const inFrontMouth =
+          fwdLocal >= 0.04 && fwdLocal <= 0.182 && Math.abs(latLocal) <= 0.122;
+
+        if (
+          m3Spin > 0.15 &&
+          carriedBalls.length + transitCount < 10 &&
+          inFrontMouth &&
+          b.y < 0.085
+        ) {
           b.active = false;
-          carriedBalls.push(b.color);
-          spawnEffect(b.x, 0.01, b.z, b.color === 'orange' ? 0xf97316 : 0x38bdf8);
+          if (onBallCaptured) {
+            onBallCaptured(b.color);
+          } else {
+            carriedBalls.push(b.color);
+          }
+          spawnEffect(intakeX, 0.014, intakeZ, b.color === 'orange' ? 0xf97316 : 0x38bdf8);
           continue;
-        } else if (m3Spin < -0.15 && distIntake < 0.16 && b.y < 0.085) {
-          const nx = dxIntake / (distIntake || 1);
-          const nz = dzIntake / (distIntake || 1);
-          b.vx += nx * 1.1 * safeDt;
-          b.vz += nz * 1.1 * safeDt;
+        } else if (
+          m3Spin > 0.15 &&
+          carriedBalls.length + transitCount < 10 &&
+          fwdLocal >= 0.125 &&
+          fwdLocal <= 0.182 &&
+          Math.abs(latLocal) > 0.122 &&
+          Math.abs(latLocal) <= 0.146 &&
+          b.y < 0.085
+        ) {
+          // Front corner EVA chamfer guides slightly off-center balls toward Ø60 mouth instead of pushing sideways away
+          const pullLat = -Math.sign(latLocal) * 0.9 * safeDt;
+          b.vx += pullLat * cosY;
+          b.vz -= pullLat * sinY;
+        } else if (m3Spin < -0.15 && inFrontMouth && b.y < 0.085) {
+          b.vx += sinY * 1.35 * safeDt;
+          b.vz += cosY * 1.35 * safeDt;
         } else {
-          const dxR = b.x - robotX;
-          const dzR = b.z - robotZ;
-          const distR = Math.hypot(dxR, dzR);
-          if (distR < 0.15 && b.y < 0.08) {
-            const nx = dxR / (distR || 1);
-            const nz = dzR / (distR || 1);
-            b.x = robotX + nx * 0.154;
-            b.z = robotZ + nz * 0.154;
-            b.vx += nx * 0.22;
-            b.vz += nz * 0.22;
+          // OBB chassis collision: halfX = 0.1375 + 0.020 = 0.1575, halfZ = 0.1325 + 0.020 = 0.1525
+          const halfX = 0.1575;
+          const halfZ = 0.1525;
+          if (Math.abs(latLocal) < halfX && Math.abs(fwdLocal) < halfZ) {
+            const penLat = halfX - Math.abs(latLocal);
+            const penFwd = halfZ - Math.abs(fwdLocal);
+            let pushLat = 0;
+            let pushFwd = 0;
+            if (penLat < penFwd) {
+              pushLat = Math.sign(latLocal || 1) * (penLat + 0.002);
+            } else {
+              pushFwd = Math.sign(fwdLocal || 1) * (penFwd + 0.002);
+            }
+            const worldPushX = pushFwd * sinY + pushLat * cosY;
+            const worldPushZ = pushFwd * cosY - pushLat * sinY;
+            b.x += worldPushX;
+            b.z += worldPushZ;
+            const pLen = Math.hypot(worldPushX, worldPushZ) || 1;
+            b.vx += (worldPushX / pLen) * 0.24;
+            b.vz += (worldPushZ / pLen) * 0.24;
           }
         }
       }
@@ -1045,6 +1116,7 @@ export function createFanrocArena(
     ballInstancedMesh,
     spawnEffect,
     resetMatchBalls,
+    dropBallAtIntake,
     updateBallsAndScore,
     tryPlantFlagOnNearestMountain,
     getMountainAt,
