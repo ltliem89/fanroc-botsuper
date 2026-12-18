@@ -103,9 +103,9 @@ export const ASSEMBLY_STEPS_10: AssemblyStepInfo[] = [
     code: 'Băng 52°',
     title: 'Cụm băng 52° + Con lăn Ø60 + Tấm hớt PET B13',
     material: '2 má băng PLA 2 mm + Trục thép Ø5 + Lõi PLA Ø34 bọc mút Ø60',
-    wallMm: 'Má băng 2,0 mm + Lỗ bi 625 (16,2–16,3 mm) + B13 PET 0,8–1 mm',
+    wallMm: 'Má băng 2,0 mm + Lỗ bi 625 (16,2–16,3 mm) + B13 PET 0,65 mm (vát Z1,5)',
     detail:
-      'Đặt cụm băng từ trên xuống, lắp trục Ø5, puly Ø20, 2 đai + 8 cánh lược 25 mm, mui cong PET B10 và động cơ M3.',
+      'Đặt cụm băng từ trên xuống, lắp trục Ø5, puly Ø20, 2 đai (0,164 m/s · 3 cánh/s) + 8 cánh lược 25 mm, mui cong PET B10 và động cơ M3.',
     focusPreset: 'intake',
     subsystemId: 'intake',
   },
@@ -168,10 +168,10 @@ export const ASSEMBLY_STEPS_10: AssemblyStepInfo[] = [
     step: 10,
     code: 'E03 Pin',
     title: 'Khay pin 2×18650 trượt cân trọng tâm tại X0',
-    material: 'Ray trượt PLA 2,0–3,0 mm tại X0 (Z16–40, trượt Y190–238)',
+    material: 'Ray trượt PLA 2,0–3,0 mm tại X0 (Z16–38, trượt Y128–154)',
     wallMm: 'Thành ray 2,5–3,0 mm · Chốt khóa cơ khí (không dùng mỗi Velcro)',
     detail:
-      'Lắp cuối cùng dưới hộp mạch để trượt cân ngang X = 0 ± 8 mm và dọc Y165–190 quanh trục bánh Y175, rồi khóa chốt trước khi đấu đầu nối pin.',
+      'Lắp cuối cùng dưới vùng giữa gầm chữ U tại X0 (Z16–38) để trượt cân dọc Y128–154 quanh trục bánh, rồi khóa chốt cơ khí trước khi cắm giắc XT60.',
     focusPreset: 'battery',
     subsystemId: 'power',
   },
@@ -198,13 +198,13 @@ export const ROBOT_SUBSYSTEMS: Record<string, RobotSubsystemSpec> = {
     id: 'power',
     name: 'Hộp mạch khuất E01/E02 (Y198–262) & Pin trượt X0 (E03)',
     ports: '1 ThingBot · UBEC 6V · PS2 · 2×18650',
-    dimensionsMm: 'Hộp mạch ~180×95×55 (Y198–262) · Pin trượt X0 (Y190–238, Z16–40)',
+    dimensionsMm: 'Hộp mạch ~180×95×55 (Y198–262) · Pin trượt X0 (Y128–154, Z16–38)',
     basis: 'Luật',
     summary:
-      'Hộp điện tử khuất E01/E02 nằm dưới khay đuôi (cách đáy khay ≥15 mm, ngoài đường bóng và dây tời Y256): khay trượt E02 rút ra sau qua thanh P05 có vách ngăn mô-đun cho ThingBot, UBEC 6V (bắt buộc nếu 2S 8,4V vượt áp 4,8–6,6V servo), đầu thu PS2, công tắc BẬT/TẮT. Khay pin E03 nằm cực thấp tại X0, trượt Y190–238 cân trọng tâm rồi khóa chốt cơ khí.',
+      'Hộp điện tử khuất E01/E02 nằm dưới khay đuôi (cách đáy khay ≥15 mm, ngoài đường bóng và dây tời Y256): khay trượt E02 rút ra sau qua thanh P05 có vách ngăn mô-đun cho ThingBot, UBEC 6V (bắt buộc nếu 2S 8,4V vượt áp 4,8–6,6V servo), đầu thu PS2, công tắc BẬT/TẮT. Khay pin E03 nằm cực thấp tại X0 giữa xe, trượt Y128–154 cân trọng tâm rồi khóa chốt cơ khí.',
     criticalChecks: [
       '2S 18650 đầy 8,4V vượt định mức MG996R (6,6V), 9g (6V) & TT (6V) — kiểm tra hạ áp mạch ThingBot hoặc lắp UBEC 6V đủ dòng (đỉnh ≥5A)',
-      'Cân xe bằng thước kê sau khi lắp đủ cụm: trượt E03 từng nấc 8 mm sao cho X = 0 ± 8 mm, Y = 165–190 mm',
+      'Cân xe bằng thước kê sau khi lắp đủ cụm: trượt E03 trong ray Y128–154 sao cho lệch ngang ≤ 8 mm quanh trục bánh',
       'Chừa vòng dây ≥60 mm cho khay rút sau E02, khe gió hông hộp và không dán UBEC sát vách PLA',
     ],
     failurePrevention:
@@ -277,15 +277,15 @@ export const ROBOT_SUBSYSTEMS: Record<string, RobotSubsystemSpec> = {
 };
 
 export const PORT_MAPPINGS: PortMapping[] = [
-  { port: 'M1', type: 'DC Motor', functionName: 'TT trái trong cassette + Bánh PLA Ø65×20', ps2Control: 'Cần LY (W/S/A/D + Shift chậm)', notes: 'Cassette 3 mm khóa thanh gầm giữa Ø10; đo loại TT thật (3–6V)' },
-  { port: 'M2', type: 'DC Motor', functionName: 'TT phải trong cassette + Bánh PLA Ø65×20', ps2Control: 'Cần RY (W/S/A/D + R3 chậm)', notes: 'Nếu chạy thẳng 2S 8,4V qua cầu H phải giới hạn PWM' },
-  { port: 'M3', type: 'DC Motor', functionName: 'Con lăn Ø60 (đai PU chéo) + Băng 52° lòng 196', ps2Control: 'R1 / Space hút · R2 / U đảo', notes: 'Trục phụ Ø5 Y72 Z128; đo tốc độ thật khi cấp 6V/PWM' },
-  { port: 'M4', type: 'DC Motor', functionName: 'Tời đuôi 2:1 (tang 34 mm) + Đai 6:1 (16T:96T)', ps2Control: 'Giữ △ / T nâng · ✕ / Shift+T hạ cóc', notes: 'Trục vòng bi 2 má nhôm; nâng ~76 mm ở ~2,7 kg' },
+  { port: 'M1', type: 'DC Motor', functionName: 'TT trái trong cassette + Bánh PLA Ø65×20', ps2Control: 'Cần LY (W/S/A/D · 0,40 m/s)', notes: 'Cassette 3 mm khóa thanh gầm giữa Ø10; đo loại TT thật (3–6V)' },
+  { port: 'M2', type: 'DC Motor', functionName: 'TT phải trong cassette + Bánh PLA Ø65×20', ps2Control: 'Cần LX / R3 chậm (0,24 m/s)', notes: 'Nếu chạy thẳng 2S 8,4V qua cầu H phải giới hạn PWM' },
+  { port: 'M3', type: 'DC Motor', functionName: 'Con lăn Ø60 (đai PU chéo) + Băng 52° (0,164 m/s)', ps2Control: 'R1 / Space hút · R2 / U đảo', notes: 'Trục phụ Ø5 Y72 Z128; 3 cánh/s (~1,13s); trượt đai nhả kẹt' },
+  { port: 'M4', type: 'DC Motor', functionName: 'Tời đuôi 2:1 (tang 34 mm) + Đai 6:1 (16T:96T)', ps2Control: 'Giữ △ / T nâng · ✕ / Shift+T hạ', notes: 'Trục vòng bi 2 má nhôm; nâng ~76 mm (70–84 mm) ở ~2,7 kg' },
   { port: 'S1', type: 'Servo', functionName: 'MG996R đen · Máng 180 lót PET (+ đai 1,25:1)', ps2Control: 'D-pad ↑↓ / Phím 1–2', notes: 'Hốc 41,4×20,7 + rãnh vít tai; nguồn UBEC 6V' },
   { port: 'S2', type: 'Servo', functionName: 'MG90S 9g kim loại · Kẹp cờ lò xo đóng', ps2Control: 'Phím □ / N', notes: 'Hốc chung 23,7×13,5 + gờ ép; giữ sừng 20T/21T kèm theo' },
-  { port: 'S3', type: 'Servo', functionName: 'MG90S 9g kim loại · Cửa 92×50 lật 90° (20 mm)', ps2Control: 'Phím ○ / K (xung ngắn/giữ)', notes: 'Trục 52 mm trên đáy máng mở khe 50–55 mm' },
+  { port: 'S3', type: 'Servo', functionName: 'MG90S 9g kim loại · Cửa 92×50 lật 90° (20 mm)', ps2Control: 'Phím ○ / K (xung R3 0,45 / R2 0,30 / R1 0,25s)', notes: 'Trục 52 mm trên đáy máng mở khe 50–55 mm; chỉnh được' },
   { port: 'S4', type: 'Servo', functionName: 'MG996R đen · Tay cờ phải (đai 1,8:1 + lò xo)', ps2Control: 'L1/L2 / Phím 3–4', notes: '82° / 60° / 45° / 26° / 10,2° (494,5/500 mm)' },
-  { port: 'S5', type: 'Servo', functionName: 'MG996R đen · Tay hai má X±23 đặt móc yên ngựa', ps2Control: 'D-pad ←→ / Phím 5–6', notes: 'LEO 12° / NHẢ CÓC 2° / ĐẶT 56° / GIƠ 72°; L3/B lắc bóng' },
+  { port: 'S5', type: 'Servo', functionName: 'MG996R đen · Tay hai má X±23 đặt móc yên ngựa', ps2Control: 'D-pad ←→ / Phím 5–6 · Start/Q thu', notes: 'LEO 12° / NHẢ CÓC 2° / ĐẶT 56° / GIƠ 72°; L3/Select/B lắc bóng' },
 ];
 
 export const INSPECTION_CHECKLIST_24: ChecklistItem[] = [
@@ -298,7 +298,7 @@ export const INSPECTION_CHECKLIST_24: ChecklistItem[] = [
   { id: 7, category: 'Điện & Luật', title: 'Mạch ThingBot & UBEC 6V', criterion: '1 mạch ThingBot trong khay trượt E02 (Y192–246); kiểm tra UBEC 6V cho servo (2S 8,4V quá áp MG996R/9g) & hỏi BTC', basis: 'Luật' },
   { id: 8, category: 'Điện & Luật', title: 'Đầu thu PS2 & mất sóng', criterion: 'Đầu thu PS2 trong ngăn riêng không bị nhôm che; mất tín hiệu tự dừng 4 DC, giữ servo & cóc', basis: 'Luật' },
   { id: 9, category: 'Điện & Luật', title: 'Pin 2×18650', criterion: 'Đúng 2 pin 18650 (cell ~65–70 mm đo thật), thử sụt áp khi MG996R & tời M4 kéo tải', basis: 'Luật' },
-  { id: 10, category: 'Điện & Luật', title: 'Khay pin E03 cân trọng tâm', criterion: 'Pin nằm thấp tại X0 dưới E01/E02, trượt Y190–238 khóa chốt cơ khí (X = 0 ± 8 mm, Y165–190)', basis: 'An toàn' },
+  { id: 10, category: 'Điện & Luật', title: 'Khay pin E03 cân trọng tâm', criterion: 'Pin nằm thấp tại X0 dưới vùng giữa xe, trượt Y128–154 khóa chốt cơ khí (Z16–38)', basis: 'An toàn' },
   { id: 11, category: 'Điện & Luật', title: 'Công tắc & khe gió hộp E01', criterion: 'Công tắc nhãn BẬT/TẮT mặt sau tới được một tay qua P05; khe gió 2 hông tránh mềm PLA (55–65°C)', basis: 'An toàn' },
   { id: 12, category: 'Điện & Luật', title: '4 DC TT trong cassette 3 mm', criterion: 'M1–M4 đúng kit; kiểm nhiệt hốc TT sau 10 phút chạy và giới hạn PWM nếu cấp 2S', basis: 'Phải đo thật' },
   { id: 13, category: 'Điện & Luật', title: '3 MG996R + 2 MG90S trong hốc', criterion: 'Hốc MG996R 41,4×20,7 (4 rãnh tai) + 9g 23,7×13,5; đo góc quét thật S1 (~133° → đai 1,25:1 nếu cần)', basis: 'Phải đo thật' },

@@ -17,6 +17,8 @@ import {
   Minimize2,
   HelpCircle,
   Camera,
+  Gamepad2,
+  SlidersHorizontal,
 } from 'lucide-react';
 import {
   ThingBotViewport3D,
@@ -38,6 +40,8 @@ import type { RobotRigState } from './three/robotHG1';
 
 import * as THREE from 'three';
 
+import type { GatePulseConfig } from './sim/fanrocSim';
+
 const STORAGE_CHECKS_KEY = 'thingbot_hg1_checks_v3';
 const STORAGE_NOTEBOOK_KEY = 'thingbot_hg1_notebook_v3';
 
@@ -53,8 +57,11 @@ const INITIAL_TELEMETRY: LiveTelemetry = {
   isDriving: false,
   fps: 60,
   carriedBalls: [],
+  intakeCount: 0,
   hopperJammed: false,
+  beltSlipping: false,
   s1TiltStep: 0,
+  s1AngleDeg: -88,
   s4FlagStep: 0,
   hasFlagLoaded: true,
   s5HookStep: 0,
@@ -62,6 +69,7 @@ const INITIAL_TELEMETRY: LiveTelemetry = {
   m4WinchSpool: 0,
   robotReachMm: 265,
   nearestMountainGapMm: null,
+  gamepadName: null,
   score: {
     orangeInFire: 0,
     blueR1: 0,
@@ -123,6 +131,14 @@ export default function App() {
   const [mouseNearBottom, setMouseNearBottom] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
+  const [showPulseTuning, setShowPulseTuning] = useState(false);
+
+  const [gatePulseConfig, setGatePulseConfig] = useState<GatePulseConfig>({
+    r3Sec: 0.45,
+    r2Sec: 0.30,
+    fireSec: 0.26,
+    r1Sec: 0.25,
+  });
 
   const [activeDrawer, setActiveDrawer] = useState<'none' | 'inspection' | 'notebook' | 'advisor'>('none');
   const [selectedSubsystem, setSelectedSubsystem] = useState<string | null>('intake');
@@ -131,7 +147,7 @@ export default function App() {
     explodeFactor: 0,
     assemblyStep: 10,
     electronicsDrawerOut: false,
-    batterySlideMm: 214,
+    batterySlideMm: 140,
     s1TiltStep: 0,
     s2ClampOpen: 0,
     s3GateOpen: 0,
@@ -362,6 +378,7 @@ export default function App() {
         cameraPreset={cameraPreset}
         cameraTriggerId={cameraTriggerId}
         cadRig={cadRig}
+        gatePulseConfig={gatePulseConfig}
         selectedSubsystem={selectedSubsystem}
         onSelectSubsystem={setSelectedSubsystem}
         virtualInputRef={virtualInputRef}
@@ -605,10 +622,35 @@ export default function App() {
                 </div>
               )}
 
+              {telemetry.gamepadName && (
+                <div className="flex items-center gap-1 text-[11px] text-emerald-300">
+                  <Gamepad2 className="w-3.5 h-3.5" />
+                  <span>PS2/Tay cầm</span>
+                </div>
+              )}
+
               <span className="hidden md:inline font-mono-tabular text-[11px] text-slate-400">
                 {telemetry.fps} FPS
               </span>
             </div>
+
+            {telemetry.carriedBalls.length >= 10 && (
+              <div className="px-3 py-1 rounded bg-sky-950/90 border border-sky-400/50 text-[11px] text-sky-100 w-fit">
+                Khay đủ 10/10 bóng — đã khóa M3 tự động! Di chuyển tới núi hoặc Khu Chữa Cháy để xả.
+              </div>
+            )}
+
+            {telemetry.carriedBalls.length >= 8 && telemetry.carriedBalls.length < 10 && (
+              <div className="px-3 py-1 rounded bg-amber-950/85 border border-amber-500/40 text-[11px] text-amber-200 w-fit">
+                Khay sắp đầy ({telemetry.carriedBalls.length}/10): Chuẩn bị xả để giữ 1 màu mỗi lượt.
+              </div>
+            )}
+
+            {telemetry.beltSlipping && (
+              <div className="px-3 py-1 rounded bg-red-950/85 border border-red-500/40 text-[11px] text-red-200 w-fit">
+                Đai tròn trượt: Bóng chen ở cửa băng — bấm U (hoặc R2) đảo chiều nhả kẹt!
+              </div>
+            )}
 
             {hasMixedColors && (
               <div className="px-3 py-1 rounded bg-red-950/85 border border-red-500/40 text-[11px] text-red-200 w-fit">
@@ -729,31 +771,34 @@ export default function App() {
 
           <div className="pt-2 border-t border-white/10 grid grid-cols-2 gap-1.5 text-[11px] text-slate-300">
             <div>
-              <span className="font-mono-tabular text-sky-300">Space</span>: Hút (Ø60 + băng 52°)
+              <span className="font-mono-tabular text-sky-300">Space / R1</span>: Hút (Ø60 + băng 52°)
             </div>
             <div>
-              <span className="font-mono-tabular text-sky-300">U</span>: Đảo M3 nhả kẹt
+              <span className="font-mono-tabular text-sky-300">U / R2</span>: Đảo M3 nhả kẹt
             </div>
             <div>
-              <span className="font-mono-tabular text-amber-300">1 / 2</span>: Máng 180 (Thu/R3/R2/Cháy/R1)
+              <span className="font-mono-tabular text-amber-300">1–2 / D-pad ↑↓</span>: Máng 180 (R3/R2/Cháy/R1)
             </div>
             <div>
-              <span className="font-mono-tabular text-amber-300">K</span>: Xung cửa S3 (ngắn 1–2 quả / giữ lâu mở hết)
+              <span className="font-mono-tabular text-amber-300">K / ○</span>: Xung cửa S3 (chỉnh được từng nấc)
             </div>
             <div>
-              <span className="font-mono-tabular text-amber-300">B</span>: Lắc bóng phá bắc cầu phễu
+              <span className="font-mono-tabular text-amber-300">B / L3</span>: Lắc bóng phá bắc cầu phễu
             </div>
             <div>
-              <span className="font-mono-tabular text-red-300">3 / 4</span>: Tay cờ S4 · <span className="font-mono-tabular text-red-300">N</span>: Mở kẹp S2
+              <span className="font-mono-tabular text-red-300">3–4 / L1–L2</span>: Tay cờ · <span className="font-mono-tabular text-red-300">N / □</span>: Kẹp S2
             </div>
             <div>
-              <span className="font-mono-tabular text-emerald-300">5 / 6</span>: Tay móc S5 (Thu/Rút/Đặt/Giơ)
+              <span className="font-mono-tabular text-emerald-300">5–6 / D-pad ←→</span>: Móc S5 (Thu/Leo/Đặt/Giơ)
             </div>
             <div>
-              <span className="font-mono-tabular text-emerald-300">T</span>: Giữ tời nâng 70–84 mm (<span className="font-mono-tabular">Shift+T</span> hạ)
+              <span className="font-mono-tabular text-emerald-300">T / △</span>: Tời nâng 70–84 mm (<span className="font-mono-tabular">Shift+T / ✕</span> hạ)
+            </div>
+            <div className="col-span-2">
+              <span className="font-mono-tabular text-slate-200">Q / Start</span>: Thu an toàn (đóng S3, thu máng S1, thu tay cờ & dừng M3) · <span className="font-mono-tabular text-sky-300">Shift / R3</span>: Lái chậm.
             </div>
             <div className="col-span-2 text-slate-400 leading-relaxed">
-              Mẹo đặt núi: Dừng khe mũi <span className="text-slate-200">71 mm (R3) · 105 mm (R2) · 98 mm (R1)</span>, bấm K vào túi 48 mm, chờ lắng ~1s rồi <span className="text-slate-200">lùi thẳng 60–80 mm trước khi nâng máng</span>. Leo thang: Đặt móc (5/6) → hạ S5 về Rút (6) → lái dọc xà sang Nước → dừng rồi giữ T.
+              Mẹo đặt núi: Dừng khe mũi <span className="text-slate-200">71 mm (R3) · 105 mm (R2) · 98 mm (R1)</span>, bấm K vào túi 48 mm, chờ lắng 0,8–1,0s rồi <span className="text-slate-200">lùi thẳng 60–80 mm trước khi nâng máng</span>. Leo thang: Đặt móc (5/6) → hạ S5 về Leo 12° (6) → lái dọc xà sang Nước → dừng rồi giữ T.
             </div>
           </div>
         </div>
@@ -920,8 +965,8 @@ export default function App() {
                     </span>
                     <input
                       type="range"
-                      min={190}
-                      max={238}
+                      min={128}
+                      max={154}
                       step={2}
                       value={cadRig.batterySlideMm}
                       onChange={(e) => {
@@ -1118,18 +1163,30 @@ export default function App() {
                   <span>Tời: {telemetry.robotYmm}/76 mm</span>
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <button
+                    onClick={() => setShowPulseTuning((v) => !v)}
+                    className={`px-2.5 py-1 rounded whitespace-nowrap flex items-center gap-1 transition-colors ${
+                      showPulseTuning
+                        ? 'bg-amber-500 text-slate-950 font-semibold'
+                        : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                    }`}
+                    title="Chỉnh thời gian xung cửa S3 từng nấc (R3/R2/R1)"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>Xung S3</span>
+                  </button>
                   <button
                     onClick={() => actionQueueRef.current.push('shake_balls')}
                     className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 whitespace-nowrap transition-colors"
                   >
-                    Lắc bóng (B)
+                    Lắc (B/L3)
                   </button>
                   <button
                     onClick={() => actionQueueRef.current.push('safe_retract')}
                     className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 whitespace-nowrap transition-colors"
                   >
-                    Thu an toàn
+                    Thu an toàn (Q)
                   </button>
                   <button
                     onClick={() => matchControlRef.current?.resetArena()}
@@ -1140,6 +1197,42 @@ export default function App() {
                   </button>
                 </div>
               </div>
+
+              {showPulseTuning && (
+                <div className="px-2.5 py-2 rounded-lg bg-slate-900/95 border border-amber-500/30 grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-[11px]">
+                  {(
+                    [
+                      ['r3Sec', 'Xung R3 (9,3°)', 0.45],
+                      ['r2Sec', 'Xung R2 (25°)', 0.30],
+                      ['fireSec', 'Xung Cháy (42,7°)', 0.26],
+                      ['r1Sec', 'Xung R1 (44,9°)', 0.25],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <div key={key} className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between text-slate-300">
+                        <span>{label}</span>
+                        <span className="font-mono-tabular text-amber-300 font-semibold">
+                          {gatePulseConfig[key].toFixed(2)}s
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.15}
+                        max={0.75}
+                        step={0.01}
+                        value={gatePulseConfig[key]}
+                        onChange={(e) =>
+                          setGatePulseConfig((prev) => ({
+                            ...prev,
+                            [key]: Number(e.target.value),
+                          }))
+                        }
+                        className="cad-slider w-full"
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
 
               <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex items-center gap-1">
@@ -1208,7 +1301,7 @@ export default function App() {
                         : 'bg-sky-600 hover:bg-sky-500 text-white border-sky-500'
                     }`}
                   >
-                    {intakeLatchUi ? 'Đang hút M3' : 'Hút (Space)'}
+                    {intakeLatchUi ? 'Đang hút M3' : 'Hút (Space/R1)'}
                   </button>
                   <button
                     onPointerDown={() => {
@@ -1223,7 +1316,7 @@ export default function App() {
                     }}
                     className="px-2 py-1.5 rounded bg-slate-900 hover:bg-slate-800 border border-white/10 text-slate-300 whitespace-nowrap"
                   >
-                    Đảo (U)
+                    Đảo (U/R2)
                   </button>
                   {S1_SHORT_LABELS.map((label, step) => (
                     <button
@@ -1245,7 +1338,7 @@ export default function App() {
                     onPointerLeave={() => (virtualInputRef.current.gateOpen = false)}
                     className="px-2.5 py-1.5 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold whitespace-nowrap active:scale-95"
                   >
-                    Xả cửa (K)
+                    Xả (K/○)
                   </button>
                 </div>
 
@@ -1257,7 +1350,7 @@ export default function App() {
                         ? 'bg-amber-500 text-slate-950 border-amber-400 font-semibold'
                         : 'bg-slate-900 text-slate-200 border-white/10'
                     }`}
-                    title="Vươn tay cờ 1 nấc (3) / Thu (4)"
+                    title="Vươn tay cờ 1 nấc (3/L1) / Thu (4/L2)"
                   >
                     Cờ (3/4)
                   </button>
@@ -1266,7 +1359,7 @@ export default function App() {
                     className="px-2 py-1.5 rounded bg-slate-900 hover:bg-slate-800 border border-white/10 text-slate-200 whitespace-nowrap flex items-center gap-1"
                   >
                     <Flag className="w-3 h-3 text-red-400" />
-                    <span>Cắm (N)</span>
+                    <span>Cắm (N/□)</span>
                   </button>
                   <button
                     onClick={() =>
@@ -1289,7 +1382,7 @@ export default function App() {
                     onPointerLeave={() => (virtualInputRef.current.winchDir = 0)}
                     className="px-2 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium whitespace-nowrap"
                   >
-                    Tời (T)
+                    Tời (T/△)
                   </button>
                   <button
                     onPointerDown={() => (virtualInputRef.current.winchDir = -1)}
@@ -1297,7 +1390,7 @@ export default function App() {
                     onPointerLeave={() => (virtualInputRef.current.winchDir = 0)}
                     className="px-2 py-1.5 rounded bg-slate-900 hover:bg-slate-800 border border-white/10 text-slate-300 whitespace-nowrap"
                   >
-                    Hạ cóc
+                    Hạ (✕)
                   </button>
                 </div>
               </div>
