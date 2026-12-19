@@ -104,12 +104,16 @@ export const TOTAL_BALLS = 300;
 export const FIXED_PHYSICS_DT = 1 / 120; // Deterministic 120 Hz substep (identical at 30/60/120 FPS)
 
 const CONV_VEC = CONVEYOR_HIGH_POS.clone().sub(CONVEYOR_LOW_POS);
-export const CONV_LEN = CONV_VEC.length(); // 0.230 m, 62 deg
-// 19/12 deflector transfer (VA-CHAM-DINH-BANG.md / kiem-va-cham.py, 0.200 m/s).
+export const CONV_LEN = CONV_VEC.length(); // 0.222 m centres, 62 deg (new geometry 19/12)
+// 19/12 deflector transfer, rechecked in the new ball-unit geometry
+// (docs/HINH-HOC-CUM-BONG-MOI-19-12.md): shafts n0, centres 222, belts x+-106
+// pitch r11, cleats sweep r36 inside the frame. EVA comb face, lip and speed are
+// unchanged, so the ball trajectory below is unchanged; the cleat face releases
+// the ball at s213.6, still straight before the high shaft s222.
 // NOT a bounce and NOT prototype evidence: paddle pushes the ball up the EVA comb,
 // centre margin over the chute lip is only +2.7 mm, friction/restitution unmeasured.
 const DEFL_CONTACT_S = 0.205; // centre z-57.7 y230.9
-const DEFL_RELEASE_S = 0.2336; // cleat face travelled 28.6 mm more; centre z-34.7 y259.9
+const DEFL_RELEASE_S = 0.2336; // ball-travel parameter: cleat face s185 -> s213.6 (+28.6); centre z-34.7 y259.9
 const CHUTE_LIP = { z: -0.0323, y: 0.2342 };
 const CHUTE_END_Z = 0.012;
 const CHUTE_TAN = Math.tan((14 * Math.PI) / 180);
