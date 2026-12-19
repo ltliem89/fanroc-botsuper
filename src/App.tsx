@@ -219,6 +219,23 @@ export default function App() {
     resetArena: () => void;
   } | null>(null);
 
+  // A pointer that is cancelled (touch scroll, window blur) never fires the
+  // buttons' onPointerUp, which used to leave the robot driving by itself.
+  useEffect(() => {
+    const release = () => {
+      virtualInputRef.current.throttle = 0;
+      virtualInputRef.current.turn = 0;
+      virtualInputRef.current.winchDir = 0;
+      virtualInputRef.current.gateOpen = false;
+    };
+    window.addEventListener('pointercancel', release);
+    window.addEventListener('blur', release);
+    return () => {
+      window.removeEventListener('pointercancel', release);
+      window.removeEventListener('blur', release);
+    };
+  }, []);
+
   const triggerCamera = useCallback((preset: CameraPreset) => {
     setCameraPreset(preset);
     setCameraTriggerId((n) => n + 1);

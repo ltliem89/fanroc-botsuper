@@ -415,14 +415,13 @@ export function resetMatchBalls(
     b.chutePlacedTimer = 0;
     b.jamWaitTimer = 0;
 
-    if (scatterMode === 'dispenser') {
-      b.x = (rand() - 0.5) * 0.65;
-      b.z = -0.82 + (rand() - 0.5) * 0.24;
-      b.y = 0.22 + (i % 10) * 0.035;
-      b.vx = (rand() - 0.5) * 0.65;
-      b.vy = 0;
-      b.vz = 0.45 + rand() * 0.75;
-    } else {
+    {
+      // 19/12: the old 'dispenser' spawn fired 300 balls south from up to
+      // 0.54 m high; measured headless, 87 of them came to rest ON the
+      // mountains and the match started at +283 points nobody earned.
+      // Both modes now use the same floor layout; 'dispenser' only drops
+      // the balls in from above during the 10 s standby (see below), which
+      // is a visual, not a claim about the real dispenser.
       if (b.color === 'orange') {
         const lane = i % 3;
         if (lane === 0) {
@@ -460,6 +459,7 @@ export function resetMatchBalls(
       b.vx = 0;
       b.vy = 0;
       b.vz = 0;
+      if (scatterMode === 'dispenser') b.y += 0.22 + (i % 12) * 0.05;
     }
   }
 }
@@ -673,6 +673,12 @@ export function stepFanrocSimulation(
     } else if (act === 'safe_retract') {
       state.s3GateOpen = 0;
       state.gatePulseTimer = 0;
+      // Same pocket interlock as s1_down: stowing with a ball past the gate
+      // lifts/spills it, so Q must not be a way around the lock.
+      if (state.balls.some((bb) => bb.phase === 'chute' && bb.chuteS > 0.132)) {
+        setSimAlert(state, 'Khóa liên động: Còn bóng trong túi máng — xả hết rồi mới thu an toàn!');
+        continue;
+      }
       state.s1TiltStep = 0;
       if (state.hasFlagLoaded) state.s4FlagStep = 0;
       state.m3Spin = 0;

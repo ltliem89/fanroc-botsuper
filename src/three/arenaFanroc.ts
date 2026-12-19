@@ -482,7 +482,8 @@ export function createFanrocArena(
       ballInstancedMesh.setMatrixAt(i, _mat4);
     }
     ballInstancedMesh.instanceMatrix.needsUpdate = true;
-    ballInstancedMesh.computeBoundingSphere();
+    // frustumCulled is false: recomputing the bounding sphere of 300
+    // instances every frame was pure waste.
   };
 
   return {

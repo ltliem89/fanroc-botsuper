@@ -487,7 +487,15 @@ export function createThingBotHG1(
     group.traverse((child) => {
       if ((child as THREE.Mesh).isMesh) {
         const m = child as THREE.Mesh;
-        m.castShadow = true;
+        // 19/12 perf: 516 of 520 robot meshes used to cast shadows, so every
+        // frame drew the robot twice (shadow pass + colour pass, >1100 draw
+        // calls with the arena) -- the visible stutter on school GPUs.
+        // Screws, posts and wires under ~36 mm across cast no readable shadow
+        // in a 1536 px map covering 4 m, so only larger parts cast.
+        m.geometry.computeBoundingSphere();
+        const r = (m.geometry.boundingSphere?.radius ?? 0) *
+          Math.max(m.scale.x, m.scale.y, m.scale.z);
+        m.castShadow = r > 0.018;
         m.receiveShadow = true;
         m.userData.subsystemId = subsystemId;
         m.layers.enable(1);
