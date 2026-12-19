@@ -61,7 +61,7 @@ const INITIAL_TELEMETRY: LiveTelemetry = {
   hopperJammed: false,
   beltSlipping: false,
   s1TiltStep: 0,
-  s1AngleDeg: -88,
+  s1AngleDeg: -82,
   s4FlagStep: 0,
   hasFlagLoaded: true,
   s5HookStep: 0,
@@ -147,7 +147,7 @@ export default function App() {
     explodeFactor: 0,
     assemblyStep: 10,
     electronicsDrawerOut: false,
-    batterySlideMm: 140,
+    batterySlideMm: 180, // LOCKED Y180 = centre z-47.5 (19/12; robotHG1 ignores changes)
     s1TiltStep: 0,
     s2ClampOpen: 0,
     s3GateOpen: 0,
@@ -771,7 +771,7 @@ export default function App() {
 
           <div className="pt-2 border-t border-white/10 grid grid-cols-2 gap-1.5 text-[11px] text-slate-300">
             <div>
-              <span className="font-mono-tabular text-sky-300">Space / R1</span>: Hút (Ø60 + băng 52°)
+              <span className="font-mono-tabular text-sky-300">Space / R1</span>: Hút (Ø60 + băng 62°)
             </div>
             <div>
               <span className="font-mono-tabular text-sky-300">U / R2</span>: Đảo M3 nhả kẹt
@@ -961,12 +961,13 @@ export default function App() {
 
                   <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-900 border border-white/10">
                     <span className="text-[11px] text-slate-300 whitespace-nowrap">
-                      Pin E03 Y{cadRig.batterySlideMm}:
+                      Pin E03 khóa Y180 (z-47,5):
                     </span>
                     <input
                       type="range"
-                      min={128}
-                      max={154}
+                      min={180}
+                      max={180}
+                      disabled
                       step={2}
                       value={cadRig.batterySlideMm}
                       onChange={(e) => {
@@ -986,7 +987,7 @@ export default function App() {
                   {(
                     [
                       ['overview', 'Tổng thể', null],
-                      ['intake', 'Băng 52° & Ø60', 'intake'],
+                      ['intake', 'Băng 62° & Ø60', 'intake'],
                       ['hopper', 'Khay PET & Máng', 'hopper'],
                       ['flagArm', 'Tay cờ S4', 'flagArm'],
                       ['climber', 'Cột & Tời 2:1', 'climber'],
@@ -1109,7 +1110,7 @@ export default function App() {
                         : 'bg-slate-900 text-slate-300 border-white/10'
                     }`}
                   >
-                    Quay Ø60/Băng 52°
+                    Quay Ø60/Băng 62°
                   </button>
                 </div>
               </div>

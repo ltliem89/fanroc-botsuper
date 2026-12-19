@@ -13,7 +13,7 @@ export interface RobotRigState {
    * 1: G01 Monolithic PLA Truss Chassis + Ø10 Alu Tube + EVA Bumpers
    * 2: TT Yellow Motor Cassettes (L/R) + PLA-Core Rubber Wheels Ø65×20 + Rear/Mid Casters
    * 3: Rear Tail Winch Assembly (M4 + GT2 6:1 16T:96T + Ø44 Ratchet & Pawl)
-   * 4: 52° Separable Conveyor + Ø60 Roller + Ø5 Shafts + 625 Bearings + 0.65mm PET B13/B10
+   * 4: 62° Separable Conveyor + Ø60 Roller + Ø5 Shafts + 625 Bearings + 0.65mm PET B13 + EVA comb deflector + catching chute
    * 5: G02 / G03 Monolithic PLA Truss Side Frames (with wheel-well arches)
    * 6: 2× Telescoping 15×15 / 12×12 Alu Columns (≤600, ≥120 overlap) + Braces + Top CoM Pulley
    * 7: Monolithic PLA Hopper + Clear Seamless PET Liner + Funnel 96 + Rounded B18
@@ -23,7 +23,7 @@ export interface RobotRigState {
    */
   assemblyStep: number;
   electronicsDrawerOut: boolean;
-  batterySlideMm: number; // 128..154 mm along centerline X0 (default 140)
+  batterySlideMm: number; // LOCKED 180 mm (centre z-47.5; 19/12 deflector design, no forward slide)
   s1TiltStep: number;
   s1AngleDegOverride?: number;
   s2ClampOpen: number;
@@ -45,15 +45,23 @@ export interface RobotRigState {
   selectedSubsystem: string | null;
 }
 
-export const S1_CHUTE_ANGLES_DEG = [-88, 9.3, 25.0, 42.7, 44.9] as const;
+// Stow -82 deg (was -88): mouth z=+135 mm inside the 300 mm start box, and the
+// ceiling (now starting 70 mm from the pivot) stays above hopper balls when folded.
+export const S1_CHUTE_ANGLES_DEG = [-82, 9.3, 25.0, 42.7, 44.9] as const;
 export const S4_FLAG_ANGLES_DEG = [82, 60, 45, 26, 10.2] as const;
 export const S5_HOOK_ANGLES_DEG = [38, 12, 56, 72] as const;
 
 // Exact Conveyor Geometry Constants (shared with physics!)
-export const CONVEYOR_LOW_POS = new THREE.Vector3(0, 0.044, 0.015);
-export const CONVEYOR_HIGH_POS = new THREE.Vector3(0, 0.195, -0.085);
-export const CONVEYOR_SPEED_MPS = 0.164; // 3 cleats/sec, ~1.11 s transit on 181.1 mm bed
-export const CONVEYOR_CLEATS_PER_SEC = 3.0;
+// 19/12 collision/deflector design (VA-CHAM-DINH-BANG.md, kiem-va-cham.py):
+// 62.0 deg bed, low shaft y40 z+20 (intake mouth unchanged), high shaft y243.1 z-88.0,
+// 230 mm centres, 548.0 mm loop. Pure bounce does NOT work (1-3 mm); paddle cleats
+// (tip n+36) keep pushing the ball up the EVA comb deflector s=215.2+0.65n, over the
+// catching-chute lip (y234.2 z-32.3, model margin only +2.7 mm), gravity to hopper.
+// Numerical model only: friction/restitution unmeasured, prototype gate before big prints.
+export const CONVEYOR_LOW_POS = new THREE.Vector3(0, 0.04, 0.02);
+export const CONVEYOR_HIGH_POS = new THREE.Vector3(0, 0.2431, -0.088);
+export const CONVEYOR_SPEED_MPS = 0.2; // 1.15 s transit; model checked 0.164..0.280, M3 unmeasured
+export const CONVEYOR_CLEATS_PER_SEC = 2.92; // 8 cleats, 68.5 mm pitch on 548.0 mm loop
 
 export interface ThingBotHG1Model {
   root: THREE.Group;
@@ -73,7 +81,7 @@ export interface ThingBotHG1Model {
     leftWheelMesh: THREE.Group;
     rightWheelMesh: THREE.Group;
     intakeRoller: THREE.Group;
-    conveyorCleats: THREE.Mesh[];
+    conveyorCleats: THREE.Group[];
     chutePivot: THREE.Group;
     dischargeGatePivot: THREE.Group;
     flagArmPivot: THREE.Group;
@@ -145,6 +153,18 @@ function addTangentBeltPair(
   const ny = -dz / d;
   const nz = dy / d;
   const strandGeo = trackGeo(new THREE.BoxGeometry(0.005, 0.0024, 1));
+  // Belt wrap around each pulley (not just two straight strands ending in air)
+  [
+    [y1, z1, r1],
+    [y2, z2, r2],
+  ].forEach(([py, pz, pr]) => {
+    const wrap = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(pr, 0.0014, 6, 24)).rotateY(Math.PI / 2),
+      beltMat
+    );
+    wrap.position.set(x, py, pz);
+    parent.add(wrap);
+  });
 
   [-1, 1].forEach((sgn) => {
     const ay = y1 + sgn * ny * r1;
@@ -168,11 +188,22 @@ function buildMg996rPocketAssembly(
   brassMat: THREE.Material
 ): THREE.Group {
   const grp = new THREE.Group();
-  const pocketOuter = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.026, 0.032, 0.056)),
+  // Open cradle (bottom plate + 4 corner posts), not a solid block swallowing the servo
+  const pocketOuter = new THREE.Group();
+  const cradleBase = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.026, 0.003, 0.056)),
     plaPocketMat
   );
-  pocketOuter.position.set(0, -0.004, 0);
+  cradleBase.position.set(0, -0.0235, 0);
+  pocketOuter.add(cradleBase);
+  const postGeo = trackGeo(new THREE.BoxGeometry(0.003, 0.032, 0.004));
+  [-0.0115, 0.0115].forEach((px) => {
+    [-0.026, 0.026].forEach((pz) => {
+      const post = new THREE.Mesh(postGeo, plaPocketMat);
+      post.position.set(px, -0.006, pz);
+      pocketOuter.add(post);
+    });
+  });
   const body = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.0197, 0.0429, 0.0407)),
     servoBlackMat
@@ -216,11 +247,21 @@ function buildMg90sPocketAssembly(
   aluMat: THREE.Material
 ): THREE.Group {
   const grp = new THREE.Group();
-  const pocket = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.018, 0.02, 0.035)),
+  const pocket = new THREE.Group();
+  const cradleBase9 = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.018, 0.0025, 0.035)),
     plaPocketMat
   );
-  pocket.position.set(0, -0.003, 0);
+  cradleBase9.position.set(0, -0.0155, 0);
+  pocket.add(cradleBase9);
+  const postGeo9 = trackGeo(new THREE.BoxGeometry(0.0025, 0.02, 0.003));
+  [-0.0078, 0.0078].forEach((px) => {
+    [-0.016, 0.016].forEach((pz) => {
+      const post = new THREE.Mesh(postGeo9, plaPocketMat);
+      post.position.set(px, -0.004, pz);
+      pocket.add(post);
+    });
+  });
   const body = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.0124, 0.0285, 0.0228)),
     servo9gMat
@@ -473,8 +514,17 @@ export function createThingBotHG1(
     const rRail = new THREE.Mesh(rearRailGeo, plaTrussDarkMat);
     rRail.position.set(s * 0.1315, 0.021, -0.1055); // z = -0.1325 .. -0.0785
     const bridge = new THREE.Mesh(wheelBridgeGeo, plaTrussDarkMat);
-    bridge.position.set(s * 0.1315, 0.071, -0.0425); // bridges over Ø65 wheel top (0.065)
+    bridge.position.set(s * 0.1315, 0.074, -0.0425); // underside y69 = 4 mm clear of Ø65 tyre top (was 1 mm)
     chassisGroup.add(fRail, rRail, bridge);
+    // Bridge end posts down to the side rails (bridge was floating)
+    [-0.081, -0.004].forEach((pz) => {
+      const post = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.012, 0.048, 0.01)),
+        plaTrussDarkMat
+      );
+      post.position.set(s * 0.1315, 0.048, pz);
+      chassisGroup.add(post);
+    });
   });
 
   // Front U-corner gussets & EVA pads strictly outside |X| = 118.5 mm (237 mm open mouth!)
@@ -490,24 +540,46 @@ export function createThingBotHG1(
     guide.position.set(s * 0.1235, 0.021, 0.114);
     guide.rotation.y = s * 0.14;
     const evaF = new THREE.Mesh(evaNoseGeo, evaBumperMat);
-    evaF.position.set(s * 0.1285, 0.016, 0.1255); // X 119.5..137.5
+    evaF.position.set(s * 0.1285, 0.016, 0.128); // X 119.5..137.5, EVA face z+135 proud of frame nose +132.5 (sacrificial)
     const evaR = new THREE.Mesh(evaRearCornerGeo, evaBumperMat);
     evaR.position.set(s * 0.1315, 0.022, -0.1235);
     chassisGroup.add(fc, guide, evaF, evaR);
   });
 
   // Mid cross beam & Ø10 Aluminum Axle Tube at Y_doc=175 (z=-0.0425, behind Y105 clear zone!)
+  // Mid beam lowered (y10..24) and widened to the rail inner faces (x+-125.5, was 18.5 mm short/side);
+  // battery tray rides above it. Tube shortened to x+-110 so it no longer pierces the wheels.
   const midCrossBeam = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.214, 0.024, 0.028)),
+    trackGeo(new THREE.BoxGeometry(0.251, 0.014, 0.028)),
     plaTrussDarkMat
   );
-  midCrossBeam.position.set(0, 0.026, -0.0425);
+  midCrossBeam.position.set(0, 0.017, -0.0425);
 
   const aluMidTube = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.005, 0.005, 0.274, 16)).rotateZ(Math.PI / 2),
+    trackGeo(new THREE.CylinderGeometry(0.005, 0.005, 0.22, 16)).rotateZ(Math.PI / 2),
     aluFrameMat
   );
-  aluMidTube.position.set(0, 0.026, -0.0425);
+  aluMidTube.position.set(0, 0.017, -0.0425);
+
+  // Cross beam under the conveyor at z-6 (Y_doc 138.5, behind the intake mouth):
+  // top y18, cleat-return tips are at y>=24 there. Ties the two U legs together.
+  const underConvBeam = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.251, 0.012, 0.012)),
+    plaTrussDarkMat
+  );
+  underConvBeam.position.set(0, 0.012, -0.02); // 19/12: z-6 -> z-20, top y18, 9.3 mm under return paddle tips (n-36)
+  chassisGroup.add(underConvBeam);
+  // Node blocks where beams meet the rails / cassette line
+  [-0.119, 0.119].forEach((nx) => {
+    [-0.02, -0.0425].forEach((nz) => {
+      const node = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.016, 0.02, 0.02)),
+        plaTrussDarkMat
+      );
+      node.position.set(nx, 0.016, nz);
+      chassisGroup.add(node);
+    });
+  });
 
   // Rear structural truss beam + open diagonal lattice behind z=-0.0425
   const rearCrossBeam = new THREE.Mesh(
@@ -516,8 +588,8 @@ export function createThingBotHG1(
   );
   rearCrossBeam.position.set(0, 0.024, -0.1255);
 
-  const trussDiagGeo = trackGeo(new THREE.BoxGeometry(0.008, 0.008, 0.095));
-  [-0.072, 0.072].forEach((tx, idx) => {
+  const trussDiagGeo = trackGeo(new THREE.BoxGeometry(0.008, 0.008, 0.13));
+  [-0.062, 0.062].forEach((tx, idx) => {
     const d1 = new THREE.Mesh(trussDiagGeo, plaTrussDarkMat);
     d1.position.set(tx, 0.016, -0.084);
     d1.rotation.y = (idx === 0 ? 1 : -1) * 0.42;
@@ -534,14 +606,32 @@ export function createThingBotHG1(
   root.add(drivetrainGroup);
 
   const ttBodyGeo = trackGeo(new THREE.BoxGeometry(0.022, 0.018, 0.07));
-  const cassetteFrameGeo = trackGeo(new THREE.BoxGeometry(0.032, 0.024, 0.076));
+  const cassetteFrameGeo = trackGeo(new THREE.BoxGeometry(0.032, 0.003, 0.076)); // cradle floor, not solid
   const cassetteClampGeo = trackGeo(new THREE.BoxGeometry(0.036, 0.007, 0.028));
   const driveAxleGeo = trackGeo(new THREE.CylinderGeometry(0.003, 0.003, 0.042, 12)).rotateZ(Math.PI / 2);
 
   [-1, 1].forEach((side) => {
     const cx = side * 0.088;
     const cassette = new THREE.Mesh(cassetteFrameGeo, plaTrussDarkMat);
-    cassette.position.set(cx, 0.03, -0.0425);
+    cassette.position.set(cx, 0.02, -0.0425);
+    [-0.079, -0.006].forEach((ez) => {
+      const cap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.032, 0.026, 0.003)), plaTrussDarkMat);
+      cap.position.set(cx, 0.032, ez);
+      drivetrainGroup.add(cap);
+    });
+    [-0.0145, 0.0145].forEach((ox) => {
+      const cheek = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.003, 0.014, 0.076)), plaTrussDarkMat);
+      cheek.position.set(cx + ox, 0.026, -0.0425);
+      drivetrainGroup.add(cheek);
+    });
+    const wheelBrg = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.008, 0.008, 0.005, 16)).rotateZ(Math.PI / 2),
+      steelShaftMat
+    );
+    wheelBrg.position.set(side * 0.108, 0.0325, -0.0425);
+    const wheelBrgPost = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.005, 0.026, 0.012)), plaTrussDarkMat);
+    wheelBrgPost.position.set(side * 0.108, 0.014, -0.0425);
+    drivetrainGroup.add(wheelBrg, wheelBrgPost);
     const lockBridge = new THREE.Mesh(cassetteClampGeo, plaAccentMat);
     lockBridge.position.set(cx, 0.048, -0.0425);
     const ttMotor = new THREE.Mesh(ttBodyGeo, plaAccentMat);
@@ -553,9 +643,9 @@ export function createThingBotHG1(
       trackGeo(new THREE.CylinderGeometry(0.0022, 0.0022, 0.036, 10)),
       steelShaftMat
     );
-    boltL.position.set(cx, 0.036, -0.015);
+    boltL.position.set(cx, 0.03, -0.034); // into mid beam z-56.5..-28.5
     const boltR = boltL.clone();
-    boltR.position.set(cx, 0.036, -0.07);
+    boltR.position.set(cx, 0.03, -0.051);
     drivetrainGroup.add(cassette, lockBridge, ttMotor, axle, boltL, boltR);
   });
 
@@ -586,18 +676,21 @@ export function createThingBotHG1(
   drivetrainGroup.add(leftWheelMesh, rightWheelMesh);
 
   // 4 Ball Casters Ø26 at Y_doc=118 (z=+0.0145) & Y_doc=245 (z=-0.1125), X±123 -> 100% OUTSIDE |X|<=118, Y<105!
-  const casterHousingGeo = trackGeo(new THREE.CylinderGeometry(0.0145, 0.0145, 0.01, 16));
-  const casterBallGeo = trackGeo(new THREE.SphereGeometry(0.013, 16, 12));
+  // O24 ball casters TOUCHING the floor (centre y12, was hanging 2 mm).
+  // Front z+6 (Y_doc 126.5, housing Y114.5..138.5: outside Y<105 ball corridor, was 1.5 mm in);
+  // rear z-89 (clear of wheel z-75 and column foot z-102.5, was sunk in the foot).
+  const casterHousingGeo = trackGeo(new THREE.CylinderGeometry(0.013, 0.013, 0.01, 16));
+  const casterBallGeo = trackGeo(new THREE.SphereGeometry(0.012, 16, 12));
   [
-    [0.123, 0.0145],
-    [-0.123, 0.0145],
-    [0.123, -0.1125],
-    [-0.123, -0.1125],
+    [0.124, 0.006],
+    [-0.124, 0.006],
+    [0.124, -0.089],
+    [-0.124, -0.089],
   ].forEach(([cx, cz]) => {
     const h = new THREE.Mesh(casterHousingGeo, plaTrussDarkMat);
-    h.position.set(cx, 0.022, cz);
+    h.position.set(cx, 0.021, cz);
     const b = new THREE.Mesh(casterBallGeo, steelShaftMat);
-    b.position.set(cx, 0.015, cz); // bottom at +2 mm above mat
+    b.position.set(cx, 0.012, cz); // bottom y0, same plane as the O65 wheels
     drivetrainGroup.add(h, b);
   });
 
@@ -609,8 +702,8 @@ export function createThingBotHG1(
   const winchGroup = new THREE.Group();
   root.add(winchGroup);
 
-  const winchZ = -0.104; // GT2 96T R=0.028 reaches -0.132 (flush inside -0.1325 rear bumper!)
-  const winchY = 0.044;
+  const winchZ = -0.086; // GT2 pulley r28 -> z-114, clear of rear beam z-118.5..-132.5 (was piercing it)
+  const winchY = 0.04; // pulley top y68, under electronics box bottom y70
   const winchAluCheekGeo = trackGeo(new THREE.BoxGeometry(0.004, 0.042, 0.038));
   const winchPlaMountGeo = trackGeo(new THREE.BoxGeometry(0.005, 0.044, 0.042));
   [-1, 1].forEach((s) => {
@@ -622,10 +715,10 @@ export function createThingBotHG1(
   });
 
   const winchShaft = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.0025, 0.0025, 0.092, 10)).rotateZ(Math.PI / 2),
+    trackGeo(new THREE.CylinderGeometry(0.0025, 0.0025, 0.104, 10)).rotateZ(Math.PI / 2),
     steelShaftMat
   );
-  winchShaft.position.set(0, winchY, winchZ);
+  winchShaft.position.set(-0.006, winchY, winchZ); // x-58..+46: pulley, cheeks, drum, ratchet all on it
 
   const winchDrum = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.01, 0.01, 0.034, 18)).rotateZ(Math.PI / 2),
@@ -642,61 +735,95 @@ export function createThingBotHG1(
     trackGeo(new THREE.CylinderGeometry(0.006, 0.006, 0.016, 14)).rotateZ(Math.PI / 2),
     brassMat
   );
-  tailGuideRoller.position.set(0, 0.048, -0.1235);
+  tailGuideRoller.position.set(0, 0.052, -0.128); // cable guide in the z-128 cable plane
 
+  [-0.012, 0.012].forEach((gx) => {
+    const cheek = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.003, 0.034, 0.008)), aluFrameMat);
+    cheek.position.set(gx, 0.038, -0.128);
+    winchGroup.add(cheek);
+  });
+  [-0.024, 0.024].forEach((bx) => {
+    const br = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.008, 0.008, 0.005, 16)).rotateZ(Math.PI / 2),
+      steelShaftMat
+    );
+    br.position.set(bx, winchY, winchZ);
+    winchGroup.add(br);
+  });
   const ratchetGear = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.022, 0.022, 0.004, 18)).rotateZ(Math.PI / 2),
     redSwitchMat
   );
-  ratchetGear.position.set(0.036, winchY, winchZ);
+  ratchetGear.position.set(0.038, winchY, winchZ); // r22 -> z-108, clear of rear beam
   const ratchetPawl = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.004, 0.006, 0.022)),
     steelShaftMat
   );
-  ratchetPawl.position.set(0.036, 0.067, winchZ + 0.008);
+  ratchetPawl.position.set(0.038, 0.063, winchZ + 0.008);
   ratchetPawl.rotation.x = 0.28;
   const pawlPin = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.002, 0.002, 0.012, 8)).rotateZ(Math.PI / 2),
     brassMat
   );
-  pawlPin.position.set(0.034, 0.069, winchZ + 0.016);
+  pawlPin.position.set(0.032, 0.065, winchZ + 0.016);
+  const pawlBracket = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.016, 0.004, 0.006)), aluFrameMat);
+  pawlBracket.position.set(0.028, 0.065, winchZ + 0.016);
+  winchGroup.add(pawlBracket);
 
   // GT2 6:1 (16T motor pulley -> 96T drum pulley + true tangent belt strands + M4 cassette)
   const gt2Large = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.028, 0.028, 0.008, 24)).rotateZ(Math.PI / 2),
     plaAccentMat
   );
-  gt2Large.position.set(-0.038, winchY, winchZ);
+  gt2Large.position.set(-0.0505, winchY, winchZ); // belt plane x-50.5; r28 max n-65.6, well below return tips n-36
   const gt2Small = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.0055, 0.0055, 0.008, 12)).rotateZ(Math.PI / 2),
     brassMat
   );
-  gt2Small.position.set(-0.038, winchY, -0.068);
+  gt2Small.position.set(-0.0505, 0.033, -0.048);
   addTangentBeltPair(
     winchGroup,
     trackGeo,
     darkAnodizedMat,
-    -0.038,
+    -0.0505,
     winchY,
     winchZ,
     0.027,
-    winchY,
-    -0.068,
+    0.033,
+    -0.048,
     0.0055
   );
 
+  // M4 RELOCATED 19/12 (was x-83..-61 y41..59 z-83..-13, front-top corner n-20.2 inside
+  // the return paddle band n-12..-36 at paddle x-70..-54). New: body centre
+  // x-59 y33 z-77 = x-70..-48, y24..42, z-112..-42, low under the electronics box
+  // (bottom y70, z-116..-70; legs x+-85 clear). Worst corner (y42,z-42) is n-53.8:
+  // 17.8 mm clear of return paddle tips n-36 and below the full-width base bar n-12..-3.
+  // Wheel cassette inner cheek x-72 (2 mm clear), battery tray x-41 (7 mm), rear beam
+  // z-118.5 (6.5 mm), sits on mid-beam top y24 at the front. Output y33 z-48, GT2
+  // plane x-50.5, centre distance 38.6 mm to the r28 drum pulley (radii 33.5: short
+  // belt, small-pulley wrap/tension must be checked on the real kit; notch the left
+  // battery rail x-46.5..-41.5 at z-58..-46 for the 6 mm pulley, 1 mm nominal).
   const m4Bracket = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.028, 0.026, 0.074)),
+    trackGeo(new THREE.BoxGeometry(0.028, 0.003, 0.074)),
     plaTrussDarkMat
   );
-  m4Bracket.position.set(-0.056, winchY, -0.068);
+  m4Bracket.position.set(-0.059, 0.0225, -0.077); // cradle floor under body y24..42
+  [-0.105, -0.062].forEach((pz) => {
+    const post = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.024, 0.02, 0.004)), plaTrussDarkMat);
+    post.position.set(-0.059, 0.012, pz);
+    winchGroup.add(post);
+  });
   const m4Motor = new THREE.Mesh(ttBodyGeo, plaAccentMat);
-  m4Motor.position.set(-0.056, winchY, -0.068);
+  m4Motor.position.set(-0.059, 0.033, -0.077);
   const m4DriveShaft = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.0025, 0.0025, 0.028, 10)).rotateZ(Math.PI / 2),
+    trackGeo(new THREE.CylinderGeometry(0.0025, 0.0025, 0.014, 10)).rotateZ(Math.PI / 2),
     steelShaftMat
   );
-  m4DriveShaft.position.set(-0.044, winchY, -0.068);
+  m4DriveShaft.position.set(-0.048, 0.033, -0.048); // TT output -> 16T pulley x-50.5, bearing post below
+  const m4ShaftPost = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.003, 0.03, 0.008)), plaTrussDarkMat);
+  m4ShaftPost.position.set(-0.044, 0.016, -0.048); // outboard shaft support (notch battery rail here)
+  winchGroup.add(m4ShaftPost);
 
   winchGroup.add(
     winchShaft,
@@ -716,36 +843,73 @@ export function createThingBotHG1(
   registerGroup(winchGroup, 'climber', 3, new THREE.Vector3(0, -0.02, -0.16));
 
   // =====================================================================
-  // STEP 4: Ø60 SOFT ROLLER, B13 PET SCOOP (0.65 mm @ Z1.5) & 52° CONVEYOR (M3)
+  // STEP 4: Ø60 SOFT ROLLER, B13 PET SCOOP (0.65 mm @ Z1.5) & 62° CONVEYOR + COMB DEFLECTOR (M3)
   // =====================================================================
   const intakeGroup = new THREE.Group();
   root.add(intakeGroup);
 
   // B13 Curved Clear PET Scoop: 0.65 mm thick, flat chamfered front lip at Z=1.5 mm (< Z2.5!)
   const b13Flat = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.232, 0.00065, 0.06)),
+    trackGeo(new THREE.BoxGeometry(0.232, 0.00065, 0.068)),
     petSheetMat
   );
-  b13Flat.position.set(0, 0.00182, 0.094); // z=0.064..0.124, Z=1.5..2.15 mm (<2.5)
+  b13Flat.position.set(0, 0.00182, 0.097); // z=+63..+131: lip 1.5 mm behind nose +132.5 (was 8.5 mm back)
   const b13Shape = new THREE.Shape();
   b13Shape.moveTo(0.064, 0.0015);
-  b13Shape.lineTo(0.022, 0.037);
-  b13Shape.lineTo(0.022, 0.03765);
+  b13Shape.lineTo(0.0317, 0.0288); // 19/12: tooth tip 16 mm from low shaft (base bar r12 passes, 3.9 mm)
+  b13Shape.lineTo(0.0317, 0.02945);
   b13Shape.lineTo(0.064, 0.00215);
   b13Shape.closePath();
-  const b13Geo = trackGeo(
-    new THREE.ExtrudeGeometry(b13Shape, { depth: 0.232, bevelEnabled: false })
-  );
-  b13Geo.rotateY(-Math.PI / 2);
-  const scoopLip = new THREE.Mesh(b13Geo, petSheetMat);
-  scoopLip.position.set(0.116, 0, 0);
-  intakeGroup.add(b13Flat, scoopLip);
+  // COMB, not a solid sheet (19/12 audit): the solid curved B13 passed 3.6 mm from the
+  // low shaft, deep inside the cleat sweep (tip r25) — solid cleats would smash it.
+  // 4 PET teeth 8 mm wide sit in the 12 mm gaps between the 5 cleat segments
+  // (2 mm side clearance each side: print/shaft tolerance must stay under that),
+  // plus outer strips outboard of the cleats. Ball support between teeth is a
+  // prototype question, not proven here.
+  intakeGroup.add(b13Flat);
+  // 19/12 teeth for the 5 paddles (x 0/+-31/+-62, 16 wide): teeth 8 wide at
+  // x-50..-42, -19.5..-11.5, +11.5..+19.5, +42..+50 (>=3 mm paddle clearance) + outer strips.
+  [
+    [-0.046, 0.008],
+    [-0.0155, 0.008],
+    [0.0155, 0.008],
+    [0.046, 0.008],
+    [-0.1055, 0.021],
+    [0.1055, 0.021],
+  ].forEach(([cx, w]) => {
+    const toothGeo = trackGeo(
+      new THREE.ExtrudeGeometry(b13Shape, { depth: w, bevelEnabled: false })
+    );
+    toothGeo.rotateY(-Math.PI / 2); // extrusion now runs -x from the origin
+    const tooth = new THREE.Mesh(toothGeo, petSheetMat);
+    tooth.position.set(cx + w / 2, 0, 0);
+    intakeGroup.add(tooth);
+  });
+  // PET side clamps + screws (outside the ball corridor; no bar across the ball path)
+  [-0.113, 0.113].forEach((cx) => {
+    const clamp = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.01, 0.004, 0.05)), plaTrussDarkMat);
+    clamp.position.set(cx, 0.004, 0.098);
+    intakeGroup.add(clamp);
+    [0.082, 0.114].forEach((sz) => {
+      const scr = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.0018, 0.0018, 0.006, 8)), steelShaftMat);
+      scr.position.set(cx, 0.005, sz);
+      intakeGroup.add(scr);
+    });
+  });
+  // Lead-in guide cheeks: roller width x+-116 (z+70) funnelled to conveyor bore x+-98 (z+20).
+  // Kills the ~19 mm dead strip each side. Top y48, below roller centre.
+  [-1, 1].forEach((sgn) => {
+    const guide = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.003, 0.042, 0.056)), plaAccentMat);
+    guide.position.set(sgn * 0.107, 0.027, 0.045);
+    guide.rotation.y = sgn * 0.328; // 18.8 deg in plan
+    intakeGroup.add(guide);
+  });
 
   // Ø60 Intake Roller at Y38 Z66 (z=+0.0945, y=0.066, clearance 36 mm above mat)
   const intakeRoller = new THREE.Group();
-  intakeRoller.position.set(0, 0.066, 0.0945);
+  intakeRoller.position.set(0, 0.0682, 0.0945); // gap to PET top y2.15: 68.2-30-2.15 = 36.05 mm (was 33.85, stripes 32.8)
   const rollerShaft = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.0025, 0.0025, 0.278, 12)).rotateZ(Math.PI / 2),
+    trackGeo(new THREE.CylinderGeometry(0.0025, 0.0025, 0.27, 12)).rotateZ(Math.PI / 2), // x+-135 inside 275 frame (was +-139)
     steelShaftMat
   );
   const plaCore = new THREE.Mesh(
@@ -760,7 +924,7 @@ export function createThingBotHG1(
   for (let s = 0; s < 6; s++) {
     const stripe = new THREE.Mesh(flushStripeGeo, siliconeLipMat);
     const ang = (s * Math.PI) / 3;
-    stripe.position.set(0, Math.sin(ang) * 0.0285, Math.cos(ang) * 0.0285);
+    stripe.position.set(0, Math.sin(ang) * 0.028, Math.cos(ang) * 0.028); // flush: outer r30, no extra pinch
     stripe.rotation.x = -ang;
     intakeRoller.add(stripe);
   }
@@ -769,10 +933,16 @@ export function createThingBotHG1(
 
   // 625 Ball Bearings at Roller Ends (Ø16 mm)
   const bearingGeo = trackGeo(new THREE.CylinderGeometry(0.008, 0.008, 0.005, 16)).rotateZ(Math.PI / 2);
-  [-0.132, 0.132].forEach((bx) => {
+  [-0.13, 0.13].forEach((bx) => {
     const br = new THREE.Mesh(bearingGeo, steelShaftMat);
-    br.position.set(bx, 0.066, 0.0945);
+    br.position.set(bx, 0.0682, 0.0945);
     intakeGroup.add(br);
+    // Bearing pedestal filling the side-frame cutout (625 was floating in a hole)
+    const ped = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.005, 0.075, 0.026)), plaTrussDarkMat);
+    ped.position.set(bx, 0.045, 0.0945);
+    const pedFoot = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.005, 0.006, 0.05)), plaTrussDarkMat);
+    pedFoot.position.set(bx, 0.01, 0.0945);
+    intakeGroup.add(ped, pedFoot);
   });
 
   // B12 Clear PET Upper Guard
@@ -780,14 +950,14 @@ export function createThingBotHG1(
     trackGeo(new THREE.BoxGeometry(0.242, 0.002, 0.065)),
     petSheetMat
   );
-  b12Guard.position.set(0, 0.106, 0.092);
+  b12Guard.position.set(0, 0.11, 0.092); // above roller top y98.2
   b12Guard.rotation.x = 0.22;
   intakeGroup.add(b12Guard);
 
   // 52.0° Separable Conveyor Cheeks (196 mm inner clear width -> cheeks at X ±0.0995)
   const lowPos = CONVEYOR_LOW_POS;
   const highPos = CONVEYOR_HIGH_POS;
-  const auxShaftPos = new THREE.Vector3(0, 0.128, 0.0605); // Y72 Z128
+  const auxShaftPos = new THREE.Vector3(0, 0.118, -0.0464); // 19/12: s100 n-22 of 62 deg bed, x+108 outside cheek x99.5 / bore x+-98
   const convVec = highPos.clone().sub(lowPos);
   const convLen = convVec.length();
   const convAngle = Math.atan2(convVec.y, -convVec.z);
@@ -811,22 +981,28 @@ export function createThingBotHG1(
   });
 
   // Aux Ø5 shaft at Y72 Z128 + 625 bearings + PU pulleys
-  const auxShaft = new THREE.Mesh(convHighShaftGeo, steelShaftMat);
-  auxShaft.position.copy(auxShaftPos);
-  [-0.0995, 0.0995].forEach((bx) => {
-    const br = new THREE.Mesh(bearingGeo, steelShaftMat);
-    br.position.set(bx, auxShaftPos.y, auxShaftPos.z);
-    intakeGroup.add(br);
-  });
+  const auxShaft = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.0025, 0.0025, 0.03, 10)).rotateZ(Math.PI / 2),
+    steelShaftMat
+  );
+  auxShaft.position.set(0.108, auxShaftPos.y, auxShaftPos.z);
+  const auxBr = new THREE.Mesh(bearingGeo, steelShaftMat);
+  auxBr.position.set(0.101, auxShaftPos.y, auxShaftPos.z);
+  intakeGroup.add(auxBr);
+  // Aux bracket from the right conveyor cheek up to the idler bearing
+  const auxBracket = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.003, 0.07, 0.01)), plaTrussDarkMat);
+  auxBracket.position.set(0.101, 0.118, -0.04);
+  auxBracket.rotation.x = -0.2;
+  intakeGroup.add(auxBracket);
   const auxPulley = new THREE.Mesh(pulleyGeo, plaAccentMat);
-  auxPulley.position.set(0.114, auxShaftPos.y, auxShaftPos.z);
+  auxPulley.position.set(0.108, auxShaftPos.y, auxShaftPos.z);
   const highEndPulley = new THREE.Mesh(pulleyGeo, plaAccentMat);
-  highEndPulley.position.set(0.114, highPos.y, highPos.z);
+  highEndPulley.position.set(0.108, highPos.y, highPos.z);
   const rollerEndPulley = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.014, 0.014, 0.01, 16)).rotateZ(Math.PI / 2),
     plaAccentMat
   );
-  rollerEndPulley.position.set(0.114, 0.066, 0.0945);
+  rollerEndPulley.position.set(0.108, 0.0682, 0.0945);
   intakeGroup.add(auxShaft, auxPulley, highEndPulley, rollerEndPulley);
 
   const lowerPulley = new THREE.Mesh(pulleyGeo, plaAccentMat);
@@ -836,26 +1012,30 @@ export function createThingBotHG1(
   intakeGroup.add(lowerPulley, upperPulley);
 
   // Separable PLA Conveyor Side Cheeks (start cleanly behind Y105 so front corridor is wide open)
-  const convCheekGeo = trackGeo(new THREE.BoxGeometry(0.003, 0.034, Math.max(0.12, convLen - 0.012)));
-  const convCheekL = new THREE.Mesh(convCheekGeo, plaTrussDarkMat);
-  convCheekL.position.set(0.0995, convMid.y + 0.012, convMid.z - 0.008);
-  convCheekL.rotation.x = convAngle;
-  const convCheekR = new THREE.Mesh(convCheekGeo, plaTrussDarkMat);
-  convCheekR.position.set(-0.0995, convMid.y + 0.012, convMid.z - 0.008);
-  convCheekR.rotation.x = convAngle;
-  // Upper cheek bridge holding auxShaft (at Z >= 100 mm, well above Z2.5..42 corridor)
-  const auxSupportGeo = trackGeo(new THREE.BoxGeometry(0.003, 0.028, 0.17));
+  // Bed normal (front/up). Cheeks span normal -12..+46 mm: wall top is 24 mm above ball centre
+  // (+21.5), bearings at both shafts sit in the cheek. Length covers low+high shafts.
+  const convNormalUp = new THREE.Vector3(0, Math.cos(convAngle), Math.sin(convAngle));
+  const convCheekGeo = trackGeo(new THREE.BoxGeometry(0.003, 0.058, convLen + 0.03));
   [-0.0995, 0.0995].forEach((cx) => {
-    const sup = new THREE.Mesh(auxSupportGeo, plaTrussDarkMat);
-    sup.position.set(cx, 0.145, -0.01);
-    sup.rotation.x = 0.24;
-    intakeGroup.add(sup);
+    const cheek = new THREE.Mesh(convCheekGeo, plaTrussDarkMat);
+    cheek.position.copy(convMid).addScaledVector(convNormalUp, 0.017);
+    cheek.position.x = cx;
+    cheek.rotation.x = convAngle;
+    intakeGroup.add(cheek);
+    // Cheek support struts down to chassis (conveyor was floating)
+    const strut = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.003, 0.085, 0.01)), plaTrussDarkMat);
+    strut.position.set(cx, 0.04, -0.004); // to cheek near s40 (y72.5 z-4.1)
+    const strut2 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.003, 0.2, 0.01)), plaTrussDarkMat);
+    strut2.position.set(cx, 0.105, -0.072); // to cheek near s185 (y200.5 z-72.1)
+    intakeGroup.add(strut, strut2);
+    const strutFoot = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.036, 0.006, 0.012)), plaTrussDarkMat);
+    strutFoot.position.set(cx + Math.sign(cx) * 0.016, 0.014, -0.072); // foot out to the side rail
+    intakeGroup.add(strutFoot);
   });
-  intakeGroup.add(convCheekL, convCheekR);
 
   // Smooth PET slider bed + Dual GT2 belts + B19 PET guard (true 47 mm perpendicular ball clearance)
   const beltBed = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.162, 0.003, convLen)),
+    trackGeo(new THREE.BoxGeometry(0.194, 0.002, convLen)), // full-bore PET bed
     petSheetMat
   );
   beltBed.position.copy(convMid);
@@ -867,20 +1047,53 @@ export function createThingBotHG1(
   const roundBeltR = new THREE.Mesh(roundBeltGeo, plaAccentMat);
   roundBeltR.position.set(-0.084, convMid.y, convMid.z);
   roundBeltR.rotation.x = convAngle;
+  // B19 = hopper back plate 19/12: inner face n+45 (44 mm clear over bed top n+1,
+  // ball 40, centre max n+25 < paddle tip n+36), PET 2 mm n+45..+47, s35..196.
+  // Its top end s196 n+45 = y234.2 z-32.3 IS the catching-chute lip (R4 nose below).
   const b19Guard = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.194, 0.002, convLen * 0.58)),
+    trackGeo(new THREE.BoxGeometry(0.194, 0.002, 0.161)),
     petSheetMat
   );
-  b19Guard.position.set(0, convMid.y + 0.048, convMid.z);
+  b19Guard.position
+    .copy(lowPos)
+    .addScaledVector(convVec, 115.5 / 230)
+    .addScaledVector(convNormalUp, 0.046);
   b19Guard.rotation.x = convAngle;
+  const chuteLipNose = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.004, 0.004, 0.196, 12)).rotateZ(Math.PI / 2),
+    petSheetMat
+  );
+  chuteLipNose.position.set(0, 0.2342, -0.0323); // R4 lip; model ball-centre margin +2.7 mm ONLY
+  intakeGroup.add(chuteLipNose);
+  // B19 side tabs to the cheeks
+  [-0.098, 0.098].forEach((tx) => {
+    [60 / 230, 170 / 230].forEach((tt) => {
+      const tab = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.004, 0.01, 0.012)), plaTrussDarkMat);
+      tab.position.copy(lowPos).addScaledVector(convVec, tt).addScaledVector(convNormalUp, 0.046);
+      tab.position.x = tx;
+      tab.rotation.x = convAngle;
+      intakeGroup.add(tab);
+    });
+  });
+  // Belt wrap rings on the conveyor pulleys
+  [lowPos, highPos].forEach((pos) => {
+    [-0.084, 0.084].forEach((bx) => {
+      const wrap = new THREE.Mesh(
+        trackGeo(new THREE.TorusGeometry(0.0105, 0.0016, 6, 20)).rotateY(Math.PI / 2),
+        plaAccentMat
+      );
+      wrap.position.set(bx, pos.y, pos.z);
+      intakeGroup.add(wrap);
+    });
+  });
   intakeGroup.add(beltBed, roundBeltL, roundBeltR, b19Guard);
 
   // Crossed PU Ø3 Round Belt (aux shaft Y72 Z128 <-> Ø60 roller Y38 Z66 -> opposite spin!)
   const crossStrandGeo = trackGeo(new THREE.CylinderGeometry(0.0018, 0.0018, 1, 8));
-  const pAuxTop = new THREE.Vector3(0.114, auxShaftPos.y + 0.009, auxShaftPos.z);
-  const pAuxBot = new THREE.Vector3(0.114, auxShaftPos.y - 0.009, auxShaftPos.z);
-  const pRollTop = new THREE.Vector3(0.114, 0.066 + 0.013, 0.0945);
-  const pRollBot = new THREE.Vector3(0.114, 0.066 - 0.013, 0.0945);
+  const pAuxTop = new THREE.Vector3(0.108, auxShaftPos.y + 0.009, auxShaftPos.z);
+  const pAuxBot = new THREE.Vector3(0.108, auxShaftPos.y - 0.009, auxShaftPos.z);
+  const pRollTop = new THREE.Vector3(0.108, 0.0682 + 0.013, 0.0945);
+  const pRollBot = new THREE.Vector3(0.108, 0.0682 - 0.013, 0.0945);
   const crossBelt1 = new THREE.Mesh(crossStrandGeo, cableMat);
   updateSegmentCylinder(crossBelt1, pAuxTop, pRollBot);
   const crossBelt2 = new THREE.Mesh(crossStrandGeo, cableMat);
@@ -890,7 +1103,7 @@ export function createThingBotHG1(
     intakeGroup,
     trackGeo,
     darkAnodizedMat,
-    0.114,
+    0.108,
     highPos.y,
     highPos.z,
     0.0095,
@@ -900,41 +1113,112 @@ export function createThingBotHG1(
   );
   intakeGroup.add(crossBelt1, crossBelt2);
 
-  // 8 Animated Comb Cleats (192 mm wide, 25 mm tall, inside 196 mm conveyor bed)
-  const conveyorCleats: THREE.Mesh[] = [];
-  const cleatGeo = trackGeo(new THREE.BoxGeometry(0.19, 0.025, 0.0035));
+  // 8 paddle cleats 19/12: full base bar x-95..+95, n+3..+12, 3.5 thick (bolted to
+  // belts x+-84) + 5 paddles 16 wide at x 0/+-31/+-62 to n+36 (15 mm above ball
+  // centre n+21; old tip n+25 lost contact at ~n+40 and the ball fell back).
+  // Paddles stop at x+-70: wheel cassettes x72..104, only 2 mm x clearance - keep it.
+  // Group origin is at loop radius 14, so local y = n-14.
+  const conveyorCleats: THREE.Group[] = [];
   for (let c = 0; c < 8; c++) {
-    const cleat = new THREE.Mesh(cleatGeo, siliconeLipMat);
+    const cleat = new THREE.Group();
+    const base = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.19, 0.009, 0.0035)), siliconeLipMat);
+    base.position.y = -0.0065; // n+3..+12
+    cleat.add(base);
+    [-0.062, -0.031, 0, 0.031, 0.062].forEach((cx) => {
+      const paddle = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.016, 0.024, 0.0035)), // PLA >=3, R2 tip in CAD
+        siliconeLipMat
+      );
+      paddle.position.set(cx, 0.01, 0); // n+12..+36
+      cleat.add(paddle);
+    });
     intakeGroup.add(cleat);
     conveyorCleats.push(cleat);
   }
 
-  // B10 Curved Clear PET Hood (inner R=46 mm clears 20 mm ball trajectory & stays inside Y265!)
-  const hoodGeo = trackGeo(
-    new THREE.CylinderGeometry(0.046, 0.046, 0.194, 18, 1, true, -Math.PI * 0.25, Math.PI * 0.95)
-  ).rotateZ(Math.PI / 2);
-  const b10Hood = new THREE.Mesh(hoodGeo, petSheetMat);
-  b10Hood.position.copy(highPos);
-  intakeGroup.add(b10Hood);
+  // COMB DEFLECTOR 19/12 (replaces/removes hood B10): EVA 2 mm face s=215.2+0.65n,
+  // n+4..+56, low end y234.2 z-78.7, top y288.4 z-48.7. 6 fingers in the paddle gaps
+  // (min x clearance 2.5 mm), PLA 14 mm deep behind the EVA, joined by a top crossbar
+  // to both cheeks x+-99.5. MANDATORY +-8 mm adjustment slots along s (drawn as slot
+  // plates at the cheeks): the numbers here are mid-slot; prototype must tune contact.
+  // Ball at any x hits a finger (x0/+-31 on finger edges, effective r17, modelled).
+  const deflShape = new THREE.Shape(); // (z,y) profile, EVA face first
+  deflShape.moveTo(-0.0787, 0.2342);
+  deflShape.lineTo(-0.0487, 0.2884);
+  deflShape.lineTo(-0.0609, 0.2952);
+  deflShape.lineTo(-0.091, 0.241);
+  deflShape.closePath();
+  const evaShape = new THREE.Shape();
+  evaShape.moveTo(-0.0787, 0.2342);
+  evaShape.lineTo(-0.0487, 0.2884);
+  evaShape.lineTo(-0.0504, 0.2894);
+  evaShape.lineTo(-0.0805, 0.2352);
+  evaShape.closePath();
+  [
+    [-0.098, -0.073], [-0.0515, -0.0415], [-0.0205, -0.0105],
+    [0.0105, 0.0205], [0.0415, 0.0515], [0.073, 0.098],
+  ].forEach(([x1, x2]) => {
+    [[deflShape, plaTrussDarkMat], [evaShape, evaBumperMat]].forEach(([shape, mat]) => {
+      const geo = trackGeo(new THREE.ExtrudeGeometry(shape as THREE.Shape, { depth: x2 - x1, bevelEnabled: false }));
+      geo.rotateY(-Math.PI / 2);
+      const finger = new THREE.Mesh(geo, mat as THREE.Material);
+      finger.position.set(x2, 0, 0);
+      intakeGroup.add(finger);
+    });
+  });
+  const deflCrossbar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.202, 0.008, 0.01)), plaTrussDarkMat);
+  deflCrossbar.position.set(0, 0.294, -0.06); // above ball path, into both cheeks
+  intakeGroup.add(deflCrossbar);
+  [-0.101, 0.101].forEach((sx) => {
+    const slot = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.003, 0.03, 0.008)), plaAccentMat);
+    slot.position.set(sx, 0.27, -0.072); // +-8 mm slot plate along s + locking screws (CAD)
+    slot.rotation.x = convAngle;
+    intakeGroup.add(slot);
+  });
+
+  // CATCHING CHUTE 19/12: PET 2 mm, 14 deg from lip y234.2 z-32.3 to z+12 y223.1,
+  // 45.6 long, bore x+-98, 40 mm side walls, silicone curtain at the end
+  // (10 mm strips, y260 -> y225) to brake the ping-pong ball before the hopper.
+  // Without the curtain the model ball lands z+64.5 and will bounce hard for real.
+  const catchChute = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.196, 0.002, 0.0456)), petSheetMat);
+  catchChute.position.set(0, 0.2286, -0.0102);
+  catchChute.rotation.x = THREE.MathUtils.degToRad(14);
+  intakeGroup.add(catchChute);
+  [-0.0995, 0.0995].forEach((wx) => {
+    const wall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.003, 0.04, 0.0456)), petSheetMat);
+    wall.position.set(wx, 0.2486, -0.0102);
+    wall.rotation.x = THREE.MathUtils.degToRad(14);
+    intakeGroup.add(wall);
+  });
+  const curtainBar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.2, 0.004, 0.004)), plaTrussDarkMat);
+  curtainBar.position.set(0, 0.262, 0.012);
+  intakeGroup.add(curtainBar);
+  for (let i = 0; i < 16; i++) {
+    const strip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.01, 0.035, 0.001)), siliconeLipMat);
+    strip.position.set(-0.09 + i * 0.012, 0.2425, 0.012); // y225..260
+    intakeGroup.add(strip);
+  }
 
   // M3 Yellow TT Motor + PLA Mounting Bracket + Gearbox Coupler to convHighShaft
+  // M3 coaxial with the high shaft on the LEFT (belts are on the right): TT output end at
+  // z-105/y200, coupler on the shaft itself. Was 11.4 mm clear of the shaft with no drive.
   const m3Bracket = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.026, 0.026, 0.074)),
+    trackGeo(new THREE.BoxGeometry(0.026, 0.003, 0.074)),
     plaTrussDarkMat
   );
-  m3Bracket.position.set(0.116, 0.186, -0.065);
+  m3Bracket.position.set(-0.117, 0.2326, -0.053); // cradle floor; 62 deg cheek/M3 bracket to re-check in CAD
   const m3Motor = new THREE.Mesh(ttBodyGeo, plaAccentMat);
-  m3Motor.position.set(0.116, 0.186, -0.065);
+  m3Motor.position.set(-0.117, 0.2431, -0.053); // coaxial high shaft y243.1 z-88.0, body z-88..-18, before hopper side z0
   const m3GearPinion = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.009, 0.009, 0.008, 14)).rotateZ(Math.PI / 2),
+    trackGeo(new THREE.CylinderGeometry(0.009, 0.009, 0.012, 14)).rotateZ(Math.PI / 2),
     brassMat
   );
-  m3GearPinion.position.set(0.114, 0.186, -0.056);
+  m3GearPinion.position.set(-0.108, highPos.y, highPos.z); // coupler ON the high shaft
   const m3ShaftBridge = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.008, 0.012, 0.032)),
+    trackGeo(new THREE.BoxGeometry(0.024, 0.006, 0.012)),
     plaTrussDarkMat
   );
-  m3ShaftBridge.position.set(0.104, 0.186, -0.072);
+  m3ShaftBridge.position.set(-0.124, 0.23, -0.045); // cradle arm out to the side frame (x-136..-112)
   intakeGroup.add(m3Bracket, m3Motor, m3GearPinion, m3ShaftBridge);
 
   registerGroup(intakeGroup, 'intake', 4, new THREE.Vector3(0, 0.06, 0.17));
@@ -998,12 +1282,12 @@ export function createThingBotHG1(
   const flagSight = new THREE.Mesh(sightGeo, redSwitchMat);
   flagSight.position.set(-0.125, 0.192, 0.112);
   const centerSight = new THREE.Mesh(sightGeo, redSwitchMat);
-  centerSight.position.set(0, 0.165, 0.117);
+  centerSight.position.set(0.06, 0.19, 0.112); // off the ball throat (was x0 in the throat)
   const upperRearAluBar = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.0045, 0.0045, 0.272, 12)).rotateZ(Math.PI / 2),
     aluFrameMat
   );
-  upperRearAluBar.position.set(0, 0.172, -0.1235);
+  upperRearAluBar.position.set(0, 0.172, -0.118); // clear of the z-128 winch cable plane
   sideFramesGroup.add(flagSight, centerSight, upperRearAluBar);
 
   registerGroup(sideFramesGroup, 'chassis', 5, new THREE.Vector3(0.16, 0.04, 0));
@@ -1032,7 +1316,7 @@ export function createThingBotHG1(
     lockPin2.position.set(cx, 0.33, -0.1155);
 
     const braceStart = new THREE.Vector3(cx, 0.47, -0.1155);
-    const braceEnd = new THREE.Vector3(cx, 0.07, 0.0205);
+    const braceEnd = new THREE.Vector3(Math.sign(cx) * 0.132, 0.07, 0.0205); // foot ON the side frame (was 7 mm short)
     const braceLen = braceStart.distanceTo(braceEnd);
     const braceMesh = new THREE.Mesh(
       trackGeo(new THREE.BoxGeometry(0.004, braceLen, 0.012)),
@@ -1044,6 +1328,9 @@ export function createThingBotHG1(
       braceEnd.clone().sub(braceStart).normalize()
     );
     columnsGroup.add(foot, lowerC, upperC, lockPin1, lockPin2, braceMesh);
+    const braceFoot = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.008, 0.03, 0.03)), plaTrussDarkMat);
+    braceFoot.position.set(Math.sign(cx) * 0.131, 0.07, 0.0205);
+    columnsGroup.add(braceFoot);
   });
 
   const crossbarGeo = trackGeo(new THREE.BoxGeometry(0.264, 0.014, 0.014));
@@ -1053,29 +1340,38 @@ export function createThingBotHG1(
   midCrossbar.position.set(0, 0.3, -0.1155);
 
   // Dual aluminum top boom rails at X ±40 mm with bolt pins (for 5 height holes)
-  const railBoomGeo = trackGeo(new THREE.BoxGeometry(0.014, 0.015, 0.128));
+  const railBoomGeo = trackGeo(new THREE.BoxGeometry(0.014, 0.015, 0.14));
   const railBoomL = new THREE.Mesh(railBoomGeo, aluFrameMat);
-  railBoomL.position.set(0.04, 0.505, -0.056);
+  railBoomL.position.set(0.04, 0.518, -0.058); // cable y518 clears top crossbar top y507
   const railBoomR = new THREE.Mesh(railBoomGeo, aluFrameMat);
-  railBoomR.position.set(-0.04, 0.505, -0.056);
+  railBoomR.position.set(-0.04, 0.518, -0.058);
   const topPulleyAxle = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.0025, 0.0025, 0.094, 10)).rotateZ(Math.PI / 2),
     steelShaftMat
   );
-  topPulleyAxle.position.set(0, 0.505, -0.0185);
+  topPulleyAxle.position.set(0, 0.518, -0.0185);
   const tailPulleyAxle = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.0025, 0.0025, 0.094, 10)).rotateZ(Math.PI / 2),
     steelShaftMat
   );
-  tailPulleyAxle.position.set(0, 0.495, -0.1225);
+  tailPulleyAxle.position.set(0, 0.518, -0.128);
 
   const comPulleyGeo = trackGeo(new THREE.CylinderGeometry(0.015, 0.015, 0.016, 16)).rotateZ(Math.PI / 2);
   const comPulley = new THREE.Mesh(comPulleyGeo, brassMat);
-  comPulley.position.set(0, 0.505, -0.0185);
+  comPulley.position.set(0, 0.518, -0.0185);
   const tailPulleyGeo = trackGeo(new THREE.CylinderGeometry(0.009, 0.009, 0.016, 16)).rotateZ(Math.PI / 2);
   const tailPulley = new THREE.Mesh(tailPulleyGeo, brassMat);
-  tailPulley.position.set(0, 0.495, -0.1225);
+  tailPulley.position.set(0, 0.518, -0.128);
 
+  // Boom support posts from the top crossbar + dead-end anchor lug (boom was cantilevered in air)
+  [-0.04, 0.04].forEach((bx) => {
+    const post = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.01, 0.024, 0.01)), aluFrameMat);
+    post.position.set(bx, 0.509, -0.1155);
+    columnsGroup.add(post);
+  });
+  const deadAnchor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.012, 0.02, 0.008)), aluFrameMat);
+  deadAnchor.position.set(0, 0.512, 0.004);
+  columnsGroup.add(deadAnchor);
   columnsGroup.add(
     topCrossbar,
     midCrossbar,
@@ -1094,99 +1390,113 @@ export function createThingBotHG1(
   const hopperGroup = new THREE.Group();
   root.add(hopperGroup);
 
-  const hopRimGeo = trackGeo(new THREE.BoxGeometry(0.264, 0.006, 0.008));
-  const hopFrontRim = new THREE.Mesh(hopRimGeo, plaTrussLightMat);
-  hopFrontRim.position.set(0, 0.163, 0.108);
+  // Front rim in two pieces: the 96 mm throat (x+-48) is OPEN (was a bar across the ball exit)
+  const hopRimGeo = trackGeo(new THREE.BoxGeometry(0.072, 0.006, 0.008));
+  const hopFrontRim = new THREE.Group();
+  [-0.088, 0.088].forEach((rx) => {
+    const rim = new THREE.Mesh(hopRimGeo, plaTrussLightMat);
+    rim.position.set(rx, 0.163, 0.108);
+    hopFrontRim.add(rim);
+  });
   const hopBackRimL = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.016, 0.006, 0.21)),
+    trackGeo(new THREE.BoxGeometry(0.016, 0.006, 0.134)),
     plaTrussLightMat
   );
-  hopBackRimL.position.set(0.122, 0.178, 0.005);
+  hopBackRimL.position.set(0.122, 0.172, 0.041);
   hopBackRimL.rotation.x = THREE.MathUtils.degToRad(7.2);
   const hopBackRimR = hopBackRimL.clone();
-  hopBackRimR.position.set(-0.122, 0.178, 0.005);
+  hopBackRimR.position.set(-0.122, 0.172, 0.041);
 
   const hopSolidPET = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.23, 0.002, 0.132)),
+    trackGeo(new THREE.BoxGeometry(0.23, 0.002, 0.108)), // 19/12 floor z0..+108 (was -23..+108)
     hopperShellMat
   );
-  hopSolidPET.position.set(0, 0.171, 0.043);
+  hopSolidPET.position.set(0, 0.1696, 0.054); // y176.7 at z0, 7.2 deg, throat/funnel/divider unchanged
   hopSolidPET.rotation.x = THREE.MathUtils.degToRad(7.2);
 
-  const hopStripGeo = trackGeo(new THREE.BoxGeometry(0.011, 0.002, 0.078));
-  const hopStripL = new THREE.Mesh(hopStripGeo, hopperShellMat);
-  hopStripL.position.set(0.1095, 0.184, -0.059);
+  // Solid PET floor z+108..-23 only. The old rear strips (36 mm gaps balls sank 11 mm into)
+  // are gone; storage ends at z-22, in front of the cleat sweep (tips z<=-45 at floor level).
+  const hopStripGeo = trackGeo(new THREE.BoxGeometry(0.004, 0.014, 0.12));
+  const hopStripL = new THREE.Mesh(hopStripGeo, plaTrussDarkMat);
+  hopStripL.position.set(0.1095, 0.161, 0.054); // under-floor rib
   hopStripL.rotation.x = THREE.MathUtils.degToRad(7.2);
-  const hopStripR = new THREE.Mesh(hopStripGeo, hopperShellMat);
-  hopStripR.position.set(-0.1095, 0.184, -0.059);
+  const hopStripR = new THREE.Mesh(hopStripGeo, plaTrussDarkMat);
+  hopStripR.position.set(-0.1095, 0.161, 0.054);
   hopStripR.rotation.x = THREE.MathUtils.degToRad(7.2);
 
   // Hopper impact walls 3.0 mm (was 2.0): grown OUTWARD only.
   // Inner faces stay at |X| = 115 mm, so hopper bore / ball path is unchanged.
-  const hopSideGeo = trackGeo(new THREE.BoxGeometry(0.003, 0.06, 0.208));
+  // 19/12 side walls raised at the rear to ~y255, tapering to the throat; x+-115..118
+  const hopSideShape = new THREE.Shape();
+  hopSideShape.moveTo(0, 0.1767);
+  hopSideShape.lineTo(0.108, 0.1631);
+  hopSideShape.lineTo(0.108, 0.205);
+  hopSideShape.lineTo(0.03, 0.232);
+  hopSideShape.lineTo(0, 0.255);
+  hopSideShape.closePath();
+  const hopSideGeo = trackGeo(new THREE.ExtrudeGeometry(hopSideShape, { depth: 0.003, bevelEnabled: false }));
+  hopSideGeo.rotateY(-Math.PI / 2); // extrusion -x
   const hopSideL = new THREE.Mesh(hopSideGeo, hopperShellMat);
-  hopSideL.position.set(0.1165, 0.206, 0.005);
-  hopSideL.rotation.x = THREE.MathUtils.degToRad(7.2);
+  hopSideL.position.set(0.118, 0, 0);
   const hopSideR = new THREE.Mesh(hopSideGeo, hopperShellMat);
-  hopSideR.position.set(-0.1165, 0.206, 0.005);
-  hopSideR.rotation.x = THREE.MathUtils.degToRad(7.2);
+  hopSideR.position.set(-0.115, 0, 0);
 
-  const hopRearWall = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.232, 0.06, 0.003)),
-    hopperShellMat
-  );
-  // 3.0 mm rear impact wall grown rearward; inner face stays at z = -98 mm.
-  hopRearWall.position.set(0, 0.219, -0.0995);
+  // No rear lip z-24 any more: the B19 back plate (n+45..+47) is the rear wall;
+  // stored ball centres n>=69, paddle tips n+36 cannot strike them.
+  const hopRearWall = new THREE.Group();
   // External corner ribs at the 4 hopper corners (outside the ball bore).
   const hopCornerRibGeo = trackGeo(new THREE.BoxGeometry(0.004, 0.06, 0.01));
   [0.12, -0.12].forEach((rx) => {
-    [0.1, -0.094].forEach((rz) => {
+    [0.1, 0.004].forEach((rz) => {
       const rib = new THREE.Mesh(hopCornerRibGeo, plaTrussDarkMat);
-      rib.position.set(rx, rz > 0 ? 0.2 : 0.215, rz);
+      rib.position.set(rx, rz > 0 ? 0.196 : 0.204, rz);
       hopperGroup.add(rib);
     });
   });
-  const stripGeo = trackGeo(new THREE.BoxGeometry(0.012, 0.002, 0.076));
-  [-0.072, -0.024, 0.024, 0.072].forEach((sx) => {
-    const ds = new THREE.Mesh(stripGeo, petSheetMat);
-    ds.position.set(sx, 0.184, -0.059);
-    ds.rotation.x = THREE.MathUtils.degToRad(7.2);
-    hopperGroup.add(ds);
+  // Hopper support posts to the side frames (hopper was floating)
+  [-0.128, 0.128].forEach((px) => {
+    [0.085, -0.005].forEach((pz) => {
+      const post = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.006, 0.07, 0.012)), plaTrussDarkMat);
+      post.position.set(px, 0.135, pz);
+      hopperGroup.add(post);
+    });
   });
 
   const ribGeo = trackGeo(new THREE.BoxGeometry(0.004, 0.016, 0.128));
   const b16L = new THREE.Mesh(ribGeo, plaTrussDarkMat);
-  b16L.position.set(0.06, 0.161, 0.043);
+  b16L.position.set(0.06, 0.160, 0.054);
   b16L.rotation.x = THREE.MathUtils.degToRad(7.2);
   const b16R = new THREE.Mesh(ribGeo, plaTrussDarkMat);
-  b16R.position.set(-0.06, 0.161, 0.043);
+  b16R.position.set(-0.06, 0.160, 0.054);
   b16R.rotation.x = THREE.MathUtils.degToRad(7.2);
 
   // Asymmetric Funnel 30°/45° PET-lined -> 96 mm throat (±48 mm)
-  const b05L = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.003, 0.052, 0.135)),
-    petSheetMat
-  );
-  b05L.position.set(0.0815, 0.194, 0.0505);
-  b05L.rotation.y = THREE.MathUtils.degToRad(30);
-  const b05R = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.003, 0.052, 0.095)),
-    petSheetMat
-  );
-  b05R.position.set(-0.0815, 0.192, 0.075);
-  b05R.rotation.y = -THREE.MathUtils.degToRad(45);
+  // Funnel NARROWING TOWARD THE FRONT (was reversed): x+-115 at z+6 -> x+-48 at z+80,
+  // 42.2 deg walls, then straight 96 mm throat walls z+80..+110.
+  const funnelGeo = trackGeo(new THREE.BoxGeometry(0.003, 0.05, 0.1));
+  const b05L = new THREE.Mesh(funnelGeo, petSheetMat);
+  b05L.position.set(0.0815, 0.194, 0.043);
+  b05L.rotation.y = -THREE.MathUtils.degToRad(42.2);
+  const b05R = new THREE.Mesh(funnelGeo, petSheetMat);
+  b05R.position.set(-0.0815, 0.194, 0.043);
+  b05R.rotation.y = THREE.MathUtils.degToRad(42.2);
+  [-0.0495, 0.0495].forEach((tx) => {
+    const throat = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.003, 0.045, 0.032)), petSheetMat);
+    throat.position.set(tx, 0.188, 0.095);
+    hopperGroup.add(throat);
+  });
 
   // B18 Rounded-nose PLA Divider (8 mm wide, R4 nose, leaves 44 mm left/right lanes in 96 mm throat)
   const b18Divider = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.008, 0.032, 0.044)),
+    trackGeo(new THREE.BoxGeometry(0.008, 0.032, 0.032)),
     plaAccentMat
   );
-  b18Divider.position.set(0, 0.184, 0.052);
+  b18Divider.position.set(0, 0.182, 0.092); // z+76..+108, two 44 mm lanes
   const b18Nose = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.004, 0.004, 0.032, 12)),
     plaAccentMat
   );
-  b18Nose.position.set(0, 0.184, 0.03);
+  b18Nose.position.set(0, 0.182, 0.076);
 
   hopperGroup.add(
     hopFrontRim,
@@ -1208,21 +1518,23 @@ export function createThingBotHG1(
 
   // CAD Preview Hopper Ball Slots (hidden in Arena mode where live physics spheres occupy the hopper!)
   const hopperBallSlots: THREE.Mesh[] = [];
-  const slotBallGeo = trackGeo(new THREE.SphereGeometry(0.0195, 14, 10));
-  const slotCoords: Array<[number, number]> = [
-    [0.024, 0.088], [-0.024, 0.088],
-    [0.048, 0.044], [0, 0.044], [-0.048, 0.044],
-    [0.072, -0.002], [0.024, -0.002], [-0.024, -0.002], [-0.072, -0.002],
-    [0, -0.048],
+  const slotBallGeo = trackGeo(new THREE.SphereGeometry(0.02, 14, 10)); // true O40 (was O39)
+  // Checked pairwise >=40 mm and inside funnel/throat: 9 in one layer + 10th nested on top
+  // (10 flat do NOT fit this floor; do not claim 10 flat). Third value = extra height.
+  const slotCoords: Array<[number, number, number]> = [
+    [0.026, 0.089, 0], [-0.026, 0.089, 0],
+    [0.041, 0.051, 0], [0, 0.051, 0], [-0.041, 0.051, 0],
+    [0.0615, 0.016, 0], [0.0205, 0.016, 0], [-0.0205, 0.016, 0], [-0.0615, 0.016, 0],
+    [0, 0.034, 0.035], // 19/12 9+1, nearest pair 40.8; promise 8 in matches until tested
   ];
   for (let i = 0; i < 10; i++) {
     const bMat = trackMat(
       new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.25, metalness: 0.05 })
     );
     const bMesh = new THREE.Mesh(slotBallGeo, bMat);
-    const [sx, sz] = slotCoords[i];
+    const [sx, sz, lift] = slotCoords[i];
     const floorY = 0.163 + (0.1085 - sz) * Math.tan(THREE.MathUtils.degToRad(7.2));
-    bMesh.position.set(sx, floorY + 0.021, sz);
+    bMesh.position.set(sx, floorY + 0.021 + lift, sz);
     bMesh.visible = false;
     hopperGroup.add(bMesh);
     hopperBallSlots.push(bMesh);
@@ -1288,7 +1600,7 @@ export function createThingBotHG1(
     aluFrameMat,
     brassMat
   );
-  s1ServoAsm.position.set(0.088, 0.145, 0.078);
+  s1ServoAsm.position.set(0.0995, 0.145, 0.078); // horn at x99.5-27.5=72 = servo pulley plane (was 5+ mm gap)
   s1ServoAsm.rotation.z = Math.PI / 2;
   addTangentBeltPair(
     mechanismsGroup,
@@ -1347,10 +1659,17 @@ export function createThingBotHG1(
 
   // Clear PET top ceiling strip (45 mm above floor, s = 0..134 mm so fast R1/Fire balls stay inside chute)
   const chuteTopPet = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.096, 0.0015, 0.132)),
+    trackGeo(new THREE.BoxGeometry(0.096, 0.0015, 0.102)),
     petSheetMat
   );
-  chuteTopPet.position.set(0, 0.045, 0.066);
+  chuteTopPet.position.set(0, 0.045, 0.121); // s70..172: root open so stowing does not sweep hopper balls
+  [-0.05, 0.05].forEach((tx) => {
+    [0.08, 0.12, 0.165].forEach((tz) => {
+      const tab = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.004, 0.014, 0.008)), plaTrussDarkMat);
+      tab.position.set(tx, 0.039, tz); // ceiling tabs down to the chute walls (was floating 10.25 mm)
+      chutePivot.add(tab);
+    });
+  });
 
   const gaugeGeo = trackGeo(new THREE.BoxGeometry(0.004, 0.006, 0.024));
   const gaugeL = new THREE.Mesh(gaugeGeo, redSwitchMat);
@@ -1366,12 +1685,12 @@ export function createThingBotHG1(
 
   // Detachable S3 Gate Assembly at mouth (s = 160 mm, axis 52 mm above floor, flips 90°)
   const dischargeGatePivot = new THREE.Group();
-  dischargeGatePivot.position.set(0, 0.052, 0.16);
+  dischargeGatePivot.position.set(0, 0.048, 0.132); // gate 48 mm behind mouth s180 = true 48 mm pocket (was 20)
   const gateUpper = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.092, 0.042, 0.003)),
     redSwitchMat
   );
-  gateUpper.position.set(0, -0.021, 0);
+  gateUpper.position.set(0, -0.021, 0); // open 90 deg reaches s180, not past the mouth
   const gateShaft = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.0018, 0.0018, 0.112, 10)).rotateZ(Math.PI / 2),
     steelShaftMat
@@ -1384,7 +1703,7 @@ export function createThingBotHG1(
   const toothGeo = trackGeo(new THREE.BoxGeometry(0.018, 0.008, 0.003));
   [-0.032, 0, 0.032].forEach((tx) => {
     const tooth = new THREE.Mesh(toothGeo, siliconeLipMat);
-    tooth.position.set(tx, -0.046, 0);
+    tooth.position.set(tx, -0.044, 0);
     dischargeGatePivot.add(tooth);
   });
   dischargeGatePivot.add(gateUpper, gateShaft, gateLever);
@@ -1396,13 +1715,22 @@ export function createThingBotHG1(
     brassMat,
     steelShaftMat
   );
-  s3ServoAsm.position.set(-0.062, 0.044, 0.142);
+  s3ServoAsm.position.set(-0.064, 0.04, 0.112);
   s3ServoAsm.rotation.z = -Math.PI / 2;
   const s3Pushrod = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.0012, 0.0012, 0.024, 8)).rotateX(Math.PI / 2),
     steelShaftMat
   );
-  s3Pushrod.position.set(-0.055, 0.053, 0.15);
+  s3Pushrod.position.set(-0.056, 0.05, 0.122);
+  // Gate shaft ears + S3 shelf (gate/S3 were floating)
+  [-0.054, 0.054].forEach((ex) => {
+    const ear = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.004, 0.052, 0.01)), plaTrussDarkMat);
+    ear.position.set(ex, 0.024, 0.132);
+    chutePivot.add(ear);
+  });
+  const s3Shelf = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.03, 0.003, 0.04)), plaTrussDarkMat);
+  s3Shelf.position.set(-0.064, 0.012, 0.112);
+  chutePivot.add(s3Shelf);
 
   chutePivot.add(
     chuteFloorPET,
@@ -1425,12 +1753,12 @@ export function createThingBotHG1(
     trackGeo(new THREE.BoxGeometry(0.012, 0.364, 0.012)),
     aluFrameMat
   );
-  flagColumn.position.set(-0.1315, 0.203, 0.0675); // firmly seated on railR at y=0.021!
+  flagColumn.position.set(-0.126, 0.203, 0.0675);
   const flagColFoot = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.018, 0.036, 0.028)),
     plaTrussDarkMat
   );
-  flagColFoot.position.set(-0.1315, 0.038, 0.0675);
+  flagColFoot.position.set(-0.126, 0.038, 0.0675);
   const s4ServoAsm = buildMg996rPocketAssembly(
     trackGeo,
     plaTrussDarkMat,
@@ -1438,28 +1766,28 @@ export function createThingBotHG1(
     aluFrameMat,
     brassMat
   );
-  s4ServoAsm.position.set(-0.126, 0.3032, 0.0675);
-  s4ServoAsm.rotation.z = -Math.PI / 2;
+  s4ServoAsm.position.set(-0.0925, 0.3032, 0.0675); // body x-109..-77, inside frame (was x-147.5)
+  s4ServoAsm.rotation.z = Math.PI / 2; // horn toward -x: horn x=-92.5-27.5=-120 = pulley plane (was 32 mm gap)
   const s4LowerPulley = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.01, 0.01, 0.012, 16)).rotateZ(Math.PI / 2),
     plaAccentMat
   );
-  s4LowerPulley.position.set(-0.138, 0.3032, 0.0675);
+  s4LowerPulley.position.set(-0.12, 0.3032, 0.0675);
   const gt2PulleyFlag = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.018, 0.018, 0.014, 18)).rotateZ(Math.PI / 2),
     plaAccentMat
   );
-  gt2PulleyFlag.position.set(-0.138, 0.375, 0.0675);
+  gt2PulleyFlag.position.set(-0.12, 0.375, 0.0675);
   const s4Shaft = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.0025, 0.0025, 0.042, 10)).rotateZ(Math.PI / 2),
+    trackGeo(new THREE.CylinderGeometry(0.0025, 0.0025, 0.036, 10)).rotateZ(Math.PI / 2),
     steelShaftMat
   );
-  s4Shaft.position.set(-0.13, 0.375, 0.0675);
+  s4Shaft.position.set(-0.112, 0.375, 0.0675); // x-130..-94, inside +-137.5 (was to x-151)
   addTangentBeltPair(
     mechanismsGroup,
     trackGeo,
     darkAnodizedMat,
-    -0.138,
+    -0.12,
     0.3032,
     0.0675,
     0.0095,
@@ -1469,12 +1797,16 @@ export function createThingBotHG1(
   );
 
   // Mandatory S4 Balance Spring anchored cleanly to flagColumn
+  // Balance spring as a live segment (anchor on column -> arm), stretched in updateKinematics
   const s4Spring = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.0055, 0.0055, 0.068, 12)),
+    trackGeo(new THREE.CylinderGeometry(0.0055, 0.0055, 1, 12)),
     steelShaftMat
   );
-  s4Spring.position.set(-0.12, 0.345, 0.088);
-  s4Spring.rotation.x = 0.48;
+  const s4ShaftBracket = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.03, 0.008, 0.014)), plaTrussDarkMat);
+  s4ShaftBracket.position.set(-0.119, 0.375, 0.052); // offset fork from column to shaft, clear of boom swing
+  const s4HardStop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.01, 0.014, 0.014)), redSwitchMat);
+  s4HardStop.position.set(-0.112, 0.352, 0.095); // down-stop: arm cannot go below the 10.2 deg plant pose
+  mechanismsGroup.add(s4ShaftBracket, s4HardStop);
   mechanismsGroup.add(
     flagColumn,
     flagColFoot,
@@ -1486,18 +1818,18 @@ export function createThingBotHG1(
   );
 
   const flagArmPivot = new THREE.Group();
-  flagArmPivot.position.set(-0.125, 0.375, 0.0675);
+  flagArmPivot.position.set(-0.112, 0.375, 0.0675);
   mechanismsGroup.add(flagArmPivot);
 
-  const boomBarGeo = trackGeo(new THREE.BoxGeometry(0.004, 0.022, 0.282));
+  const boomBarGeo = trackGeo(new THREE.BoxGeometry(0.004, 0.022, 0.278)); // arm 274 to clamp (was 282)
   const boomBarL = new THREE.Mesh(boomBarGeo, aluFrameMat);
-  boomBarL.position.set(0.01, 0, 0.137);
+  boomBarL.position.set(0.01, 0, 0.135);
   const boomBarR = new THREE.Mesh(boomBarGeo, aluFrameMat);
-  boomBarR.position.set(-0.01, 0, 0.137);
+  boomBarR.position.set(-0.01, 0, 0.135);
   flagArmPivot.add(boomBarL, boomBarR);
 
   const flagClampPivot = new THREE.Group();
-  flagClampPivot.position.set(0, 0, 0.282);
+  flagClampPivot.position.set(0, 0, 0.274); // plant 10.2 deg: 486.7 mm; +5 deg flag sway 490.3/500 (was 494.5, sway broke it)
   flagArmPivot.add(flagClampPivot);
 
   const s2ServoAsm = buildMg90sPocketAssembly(
@@ -1507,19 +1839,19 @@ export function createThingBotHG1(
     brassMat,
     steelShaftMat
   );
-  s2ServoAsm.position.set(0, -0.01, 0);
+  s2ServoAsm.position.set(0.026, -0.006, -0.022); // beside the flag pole (pole x0 was through the servo body)
   const s2LinkRod = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.0012, 0.0012, 0.022, 8)),
     steelShaftMat
   );
-  s2LinkRod.position.set(0.006, -0.022, 0.008);
+  s2LinkRod.position.set(0.014, -0.012, -0.01);
   flagClampPivot.add(s2ServoAsm, s2LinkRod);
 
   const clampJawGeo = trackGeo(new THREE.BoxGeometry(0.006, 0.018, 0.024));
   const flagClampL = new THREE.Mesh(clampJawGeo, plaAccentMat);
-  flagClampL.position.set(0.01, -0.032, 0);
+  flagClampL.position.set(0.008, -0.006, 0); // inner faces x+-5 grip the O10 pole
   const flagClampR = new THREE.Mesh(clampJawGeo, plaAccentMat);
-  flagClampR.position.set(-0.01, -0.032, 0);
+  flagClampR.position.set(-0.008, -0.006, 0);
   flagClampPivot.add(flagClampL, flagClampR);
 
   const carriedFlagGroup = new THREE.Group();
@@ -1558,7 +1890,7 @@ export function createThingBotHG1(
     aluFrameMat,
     brassMat
   );
-  s5ServoAsm.position.set(0.046, 0.42, -0.1025);
+  s5ServoAsm.position.set(0.0575, 0.42, -0.1025); // horn x57.5-27.5=30 = pulley plane
   s5ServoAsm.rotation.z = Math.PI / 2;
   const s5LowerPulley = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.009, 0.009, 0.01, 14)).rotateZ(Math.PI / 2),
@@ -1588,6 +1920,14 @@ export function createThingBotHG1(
   );
   s5Shaft.position.set(0, 0.465, -0.1025);
   mechanismsGroup.add(s5MountBracket, s5ServoAsm, s5LowerPulley, s5Pulley, s5Shaft);
+  [-0.034, 0.034].forEach((ex) => {
+    const ear = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.004, 0.072, 0.012)), plaTrussDarkMat);
+    ear.position.set(ex, 0.49, -0.108); // S5 shaft ears up to the boom/crossbar line
+    mechanismsGroup.add(ear);
+    const br = new THREE.Mesh(bearingGeo, steelShaftMat);
+    br.position.set(ex, 0.465, -0.1025);
+    mechanismsGroup.add(br);
+  });
 
   const hookArmPivot = new THREE.Group();
   hookArmPivot.position.set(0, 0.465, -0.1025);
@@ -1642,7 +1982,8 @@ export function createThingBotHG1(
   const winchCableTop = new THREE.Mesh(cableGeo, cableMat);
   const winchCableDrop1 = new THREE.Mesh(cableGeo, cableMat);
   const winchCableDrop2 = new THREE.Mesh(cableGeo, cableMat);
-  mechanismsGroup.add(winchCableRear, winchCableTop, winchCableDrop1, winchCableDrop2);
+  const winchCableGuide = new THREE.Mesh(cableGeo, cableMat);
+  mechanismsGroup.add(winchCableRear, winchCableTop, winchCableDrop1, winchCableDrop2, winchCableGuide);
 
   registerGroup(mechanismsGroup, 'flagArm', 8, new THREE.Vector3(-0.14, 0.08, 0.14));
 
@@ -1666,13 +2007,13 @@ export function createThingBotHG1(
     trackGeo(new THREE.BoxGeometry(0.184, 0.003, 0.046)),
     plaTrussDarkMat
   );
-  e01Bottom.position.set(0, 0.076, -0.084);
-  const e01WallPostGeo = trackGeo(new THREE.BoxGeometry(0.003, 0.042, 0.011));
+  e01Bottom.position.set(0, 0.071, -0.093); // box 184x46, z-116..-70
+  const e01WallPostGeo = trackGeo(new THREE.BoxGeometry(0.003, 0.036, 0.011));
   [-0.091, 0.091].forEach((wx) => {
-    [-0.101, -0.084, -0.067].forEach((wz) => {
+    [-0.11, -0.093, -0.076].forEach((wz) => {
       // 3 pillars per side leaving open cooling vents between them!
       const post = new THREE.Mesh(e01WallPostGeo, plaTrussDarkMat);
-      post.position.set(wx, 0.097, wz);
+      post.position.set(wx, 0.089, wz);
       electronicsGroup.add(post);
     });
   });
@@ -1680,7 +2021,18 @@ export function createThingBotHG1(
     trackGeo(new THREE.BoxGeometry(0.184, 0.002, 0.046)),
     plaTrussDarkMat
   );
-  e01TopLid.position.set(0, 0.118, -0.084);
+  e01TopLid.position.set(0, 0.108, -0.093); // cleat-return tips are y>=112 at z-70
+  // Box legs to chassis + in-box wire channel (box was floating, no wire route)
+  [-0.085, 0.085].forEach((lx) => {
+    [-0.11, -0.076].forEach((lz) => {
+      const leg = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.006, 0.055, 0.006)), plaTrussDarkMat);
+      leg.position.set(lx, 0.043, lz);
+      electronicsGroup.add(leg);
+    });
+  });
+  const wireChannel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.16, 0.006, 0.008)), wireBlueMat);
+  wireChannel.position.set(0, 0.078, -0.073);
+  electronicsGroup.add(wireChannel);
   // Lateral wire routing looms (|X| = 108 mm, completely outside Y<105 ball zone!)
   const wireLoomGeo = trackGeo(new THREE.CylinderGeometry(0.0035, 0.0035, 0.08, 8)).rotateX(Math.PI / 2);
   [-0.108, 0.108].forEach((lx) => {
@@ -1693,48 +2045,52 @@ export function createThingBotHG1(
   const electronicsDrawerGroup = new THREE.Group();
   electronicsGroup.add(electronicsDrawerGroup);
 
-  const e02Floor = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.174, 0.003, 0.044)),
-    plaTrussLightMat
-  );
-  e02Floor.position.set(0, 0.08, -0.084);
+  // Drawer floor in two halves with a 16 mm centre slot: it slides out PAST the z-128 winch
+  // cable at x0 instead of through it. Boards also keep clear of x+-8.
+  const e02Floor = new THREE.Group();
+  [-0.0475, 0.0475].forEach((fx) => {
+    const half = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.079, 0.003, 0.044)), plaTrussLightMat);
+    half.position.set(fx, 0.075, -0.093);
+    e02Floor.add(half);
+  });
   const divGeo = trackGeo(new THREE.BoxGeometry(0.003, 0.024, 0.04));
   const divL = new THREE.Mesh(divGeo, plaAccentMat);
-  divL.position.set(0.052, 0.093, -0.084);
+  divL.position.set(0.052, 0.088, -0.093);
   const divR = new THREE.Mesh(divGeo, plaAccentMat);
-  divR.position.set(-0.052, 0.093, -0.084);
+  divR.position.set(-0.01, 0.088, -0.093);
 
   const pcbBoard = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.096, 0.004, 0.038)),
+    trackGeo(new THREE.BoxGeometry(0.07, 0.004, 0.036)), // placeholder size, real board NOT measured
     pcbMat
   );
-  pcbBoard.position.set(0, 0.086, -0.084);
+  pcbBoard.position.set(-0.047, 0.082, -0.093);
   const ubecModule = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.026, 0.014, 0.034)),
     ubecMat
   );
-  ubecModule.position.set(0.07, 0.089, -0.084);
+  ubecModule.position.set(0.03, 0.084, -0.093);
   const ps2Module = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.028, 0.012, 0.036)),
     ps2RxMat
   );
-  ps2Module.position.set(-0.07, 0.089, -0.084);
+  ps2Module.position.set(0.07, 0.084, -0.093);
   const ps2Ant = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.001, 0.001, 0.036, 8)),
+    trackGeo(new THREE.CylinderGeometry(0.001, 0.001, 0.036, 8)).rotateZ(Math.PI / 2),
     cableMat
   );
-  ps2Ant.position.set(-0.078, 0.111, -0.092);
+  ps2Ant.position.set(0.07, 0.094, -0.11); // horizontal under the lid (was through the lid into P05)
 
-  const e02Handle = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.176, 0.024, 0.004)),
-    plaTrussDarkMat
-  );
-  e02Handle.position.set(0, 0.094, -0.107);
+  const e02Handle = new THREE.Group();
+  [-0.0475, 0.0475].forEach((hx) => {
+    const half = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.079, 0.024, 0.004)), plaTrussDarkMat);
+    half.position.set(hx, 0.088, -0.117);
+    e02Handle.add(half);
+  });
   const switchRocker = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.014, 0.014, 0.008)),
     redSwitchMat
   );
-  switchRocker.position.set(0.066, 0.094, -0.111);
+  switchRocker.position.set(0.1, 0.088, -0.117); // on the fixed box side, not the sliding tray
 
   electronicsDrawerGroup.add(
     e02Floor,
@@ -1744,9 +2100,9 @@ export function createThingBotHG1(
     ubecModule,
     ps2Module,
     ps2Ant,
-    e02Handle,
-    switchRocker
+    e02Handle
   );
+  electronicsGroup.add(switchRocker);
 
   registerGroup(electronicsGroup, 'power', 9, new THREE.Vector3(0, 0.02, -0.18));
 
@@ -1757,42 +2113,47 @@ export function createThingBotHG1(
   const batteryGroup = new THREE.Group();
   root.add(batteryGroup);
 
-  const slideRailGeo = trackGeo(new THREE.BoxGeometry(0.005, 0.016, 0.068));
+  const slideRailGeo = trackGeo(new THREE.BoxGeometry(0.005, 0.012, 0.056)); // above mid beam top y24
   const batRailL = new THREE.Mesh(slideRailGeo, plaTrussDarkMat);
-  batRailL.position.set(0.044, 0.022, -0.008);
+  batRailL.position.set(0.044, 0.028, -0.0425);
   const batRailR = new THREE.Mesh(slideRailGeo, plaTrussDarkMat);
-  batRailR.position.set(-0.044, 0.022, -0.008);
+  batRailR.position.set(-0.044, 0.028, -0.0425);
   const batRailCross = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.092, 0.004, 0.028)),
     plaTrussDarkMat
   );
-  batRailCross.position.set(0, 0.014, -0.02);
+  batRailCross.position.set(0, 0.025, -0.0425);
   batteryGroup.add(batRailL, batRailR, batRailCross);
 
   const batterySlideGroup = new THREE.Group();
   batteryGroup.add(batterySlideGroup);
 
   const batTray = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.082, 0.016, 0.044)),
+    trackGeo(new THREE.BoxGeometry(0.082, 0.008, 0.038)),
     plaAccentMat
   );
-  batTray.position.set(0, 0.023, 0);
+  batTray.position.set(0, 0.028, 0); // lowered 2 mm 19/12: cells top y44, return cleat tips y>=48.1 there (~4 mm; was -0.3 mm graze)
+  const batStrap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.012, 0.003, 0.04)), plaTrussDarkMat);
+  batStrap.position.set(0, 0.044, 0);
+  const batDoor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.082, 0.02, 0.003)), plaTrussDarkMat);
+  batDoor.position.set(0, 0.034, 0.02); // front door; TT cassettes block sideways removal — lift cells up/out, not slide
+  batterySlideGroup.add(batStrap, batDoor);
 
   const cellGeo = trackGeo(new THREE.CylinderGeometry(0.009, 0.009, 0.065, 16)).rotateZ(Math.PI / 2);
   const cell1 = new THREE.Mesh(cellGeo, batteryMat);
-  cell1.position.set(0, 0.028, -0.01);
+  cell1.position.set(0, 0.035, -0.0095);
   const cell2 = new THREE.Mesh(cellGeo, batteryMat);
-  cell2.position.set(0, 0.028, 0.01);
+  cell2.position.set(0, 0.035, 0.0095);
   const lockPin = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.003, 0.003, 0.022, 10)),
     redSwitchMat
   );
-  lockPin.position.set(0, 0.034, -0.022);
+  lockPin.position.set(0.036, 0.04, -0.018);
   const xt60Plug = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.014, 0.008, 0.014)),
     plaAccentMat
   );
-  xt60Plug.position.set(-0.036, 0.028, -0.018);
+  xt60Plug.position.set(-0.036, 0.037, -0.018);
 
   batterySlideGroup.add(batTray, cell1, cell2, lockPin, xt60Plug);
   registerGroup(batteryGroup, 'power', 10, new THREE.Vector3(0, -0.04, -0.22));
@@ -1877,36 +2238,50 @@ export function createThingBotHG1(
     curDrawer = THREE.MathUtils.damp(curDrawer, state.electronicsDrawerOut ? 1 : 0, 10, safeDt);
     electronicsDrawerGroup.position.set(0, 0, -curDrawer * 0.115);
 
-    // Battery slide Y128..154 (z=+0.0045..-0.0215 -> completely centered and collision-free!)
-    const batYmm = THREE.MathUtils.clamp(state.batterySlideMm || 140, 128, 154);
+    // Battery slide centre Y_doc 172..180 (old Y128..154 comment/slider were stale)
+    const batYmm = 180; // LOCKED centre z-47.5 (front door z-27.5, top y44): 8.7 mm under return paddle tips; no forward slide. state.batterySlideMm ignored
     const batZLocal = 0.1325 - batYmm / 1000;
     batterySlideGroup.position.set(0, 0, batZLocal);
 
-    // Wheels (M1/M2) + Ø60 roller (0.57 m/s -> 19 rad/s) & 52° conveyor cleats (0.164 m/s, 3 cleats/s -> 0.375 loops/s!)
+    // Wheels (M1/M2) + Ø60 roller (0.57 m/s -> 19 rad/s) & 62° paddle cleats 0.200 m/s, 2.92 cleats/s
     leftWheelMesh.rotation.x = state.leftWheelAngle;
     rightWheelMesh.rotation.x = state.rightWheelAngle;
     intakeRoller.rotation.x += state.m3IntakeSpin * safeDt * 19.0;
-    lowerPulley.rotation.x += state.m3IntakeSpin * safeDt * 16.4;
-    upperPulley.rotation.x += state.m3IntakeSpin * safeDt * 16.4;
-    conveyorPhase = (conveyorPhase + state.m3IntakeSpin * safeDt * 0.375 + 10) % 1;
+    lowerPulley.rotation.x += state.m3IntakeSpin * safeDt * 14.3 // 0.200 m/s on r14;
+    upperPulley.rotation.x += state.m3IntakeSpin * safeDt * 14.3 // 0.200 m/s on r14;
+    conveyorPhase = (conveyorPhase + (state.m3IntakeSpin * safeDt * CONVEYOR_SPEED_MPS) / (2 * convLen + 2 * Math.PI * 0.014) + 10) % 1;
 
+    // True loop: top run, semicircle round the high pulley, return, semicircle round the low
+    // pulley (cleats used to teleport at the ends, hiding collisions with scoop and battery).
+    const loopR = 0.014;
+    const loopLen = 2 * convLen + 2 * Math.PI * loopR;
     for (let c = 0; c < conveyorCleats.length; c++) {
-      const u = (conveyorPhase + c / conveyorCleats.length) % 1;
+      let d = ((conveyorPhase + c / conveyorCleats.length) % 1) * loopLen;
       const cleat = conveyorCleats[c];
-      if (u < 0.5) {
-        const s = u * 2;
-        cleat.position
-          .copy(lowPos)
-          .addScaledVector(convVec, s)
-          .addScaledVector(convNormal, 0.014);
+      if (d < convLen) {
+        cleat.position.copy(lowPos).addScaledVector(convVec, d / convLen).addScaledVector(convNormal, loopR);
         cleat.rotation.x = convAngle;
+      } else if ((d -= convLen) < Math.PI * loopR) {
+        const phi = d / loopR;
+        cleat.position
+          .copy(highPos)
+          .addScaledVector(convNormal, Math.cos(phi) * loopR)
+          .addScaledVector(convDir, Math.sin(phi) * loopR);
+        cleat.rotation.x = convAngle - phi;
+      } else if ((d -= Math.PI * loopR) < convLen) {
+        cleat.position
+          .copy(highPos)
+          .addScaledVector(convVec, -d / convLen)
+          .addScaledVector(convNormal, -loopR);
+        cleat.rotation.x = convAngle - Math.PI;
       } else {
-        const s = 1 - (u - 0.5) * 2;
+        d -= convLen;
+        const phi = d / loopR;
         cleat.position
           .copy(lowPos)
-          .addScaledVector(convVec, s)
-          .addScaledVector(convNormal, -0.014);
-        cleat.rotation.x = convAngle + Math.PI;
+          .addScaledVector(convNormal, -Math.cos(phi) * loopR)
+          .addScaledVector(convDir, -Math.sin(phi) * loopR);
+        cleat.rotation.x = convAngle - Math.PI - phi;
       }
     }
 
@@ -1923,16 +2298,15 @@ export function createThingBotHG1(
         if (p < 0.22) {
           const u = p / 0.22;
           bm.position.set(0, THREE.MathUtils.lerp(0.021, 0.045, u), THREE.MathUtils.lerp(0.112, 0.032, u));
-        } else if (p < 0.82) {
-          const u = (p - 0.22) / 0.6;
-          bm.position
-            .copy(lowPos)
-            .addScaledVector(convVec, u)
-            .addScaledVector(convNormal, 0.024);
+        } else if (p < 0.75) {
+          const u = (p - 0.22) / 0.53; // up the 62 deg bed to deflector contact s205 (z-57.7 y230.9)
+          bm.position.copy(lowPos).addScaledVector(convVec, (u * 205) / 230).addScaledVector(convNormal, 0.021);
+        } else if (p < 0.86) {
+          const u = (p - 0.75) / 0.11; // paddle pushes ball up EVA comb to z-34.7 y259.9
+          bm.position.set(0, THREE.MathUtils.lerp(0.2309, 0.2599, u), THREE.MathUtils.lerp(-0.0577, -0.0347, u));
         } else {
-          const u = (p - 0.82) / 0.18;
-          const arcY = 0.212 + Math.sin(u * Math.PI) * 0.018 - u * 0.016;
-          bm.position.set(0, arcY, THREE.MathUtils.lerp(-0.08, -0.025, u));
+          const u = (p - 0.86) / 0.14; // lands chute z-29.6, rolls 14 deg, curtain, drops to hopper
+          bm.position.set(0, THREE.MathUtils.lerp(0.2599, 0.2, u * u), THREE.MathUtils.lerp(-0.0347, 0.03, u));
         }
       } else {
         bm.visible = false;
@@ -1962,9 +2336,19 @@ export function createThingBotHG1(
     flagClampPivot.rotation.x = curFlagAngle;
 
     curClamp = THREE.MathUtils.damp(curClamp, state.s2ClampOpen, 14, safeDt);
-    flagClampL.position.x = 0.01 + curClamp * 0.011;
-    flagClampR.position.x = -0.01 - curClamp * 0.011;
+    flagClampL.position.x = 0.008 + curClamp * 0.011;
+    flagClampR.position.x = -0.008 - curClamp * 0.011;
     carriedFlagGroup.visible = state.hasFlagLoaded;
+    // Balance spring: column anchor -> point 95 mm along the arm, so it stretches with angle
+    updateSegmentCylinder(
+      s4Spring,
+      new THREE.Vector3(-0.112, 0.31, 0.04),
+      new THREE.Vector3(
+        -0.112,
+        0.375 + Math.sin(curFlagAngle) * 0.095 - 0.014,
+        0.0675 + Math.cos(curFlagAngle) * 0.095
+      )
+    );
 
     // S5 Two-Cheek Hook Arm + Detachable Saddle Hook
     const baseHookDeg = S5_HOOK_ANGLES_DEG[state.s5HookStep] ?? 12;
@@ -1990,10 +2374,10 @@ export function createThingBotHG1(
     // M4 Winch Drum + Ratchet Gear + Dyneema Cable (passes behind E01/E02 & hopper through Y255)
     winchDrum.rotation.x = state.m4WinchSpool * Math.PI * 10;
     ratchetGear.rotation.x = winchDrum.rotation.x;
-    _pWinch.set(0, 0.048, -0.1245);
-    _pTailPulley.set(0, 0.495, -0.1225);
-    _pComPulley.set(0, 0.505, -0.0185);
-    _pDeadAnchor.set(0, 0.505, 0.004);
+    _pWinch.set(0, 0.058, -0.128); // guide roller; vertical run in the z-128 plane, behind crossbars/alu bar
+    _pTailPulley.set(0, 0.518, -0.128);
+    _pComPulley.set(0, 0.518, -0.0185);
+    _pDeadAnchor.set(0, 0.518, 0.004);
     _pSaddlePulley.copy(saddleHookGroup.position).add(new THREE.Vector3(0, -0.044, 0));
 
     const showCable = activeMaxStep >= 8 && curExplode < 0.05;
@@ -2001,7 +2385,9 @@ export function createThingBotHG1(
     winchCableTop.visible = showCable;
     winchCableDrop1.visible = showCable;
     winchCableDrop2.visible = showCable;
+    winchCableGuide.visible = showCable;
     if (showCable) {
+      updateSegmentCylinder(winchCableGuide, new THREE.Vector3(0, 0.05, -0.086), _pWinch); // drum top -> guide
       updateSegmentCylinder(winchCableRear, _pWinch, _pTailPulley);
       updateSegmentCylinder(winchCableTop, _pTailPulley, _pComPulley);
       updateSegmentCylinder(winchCableDrop1, _pComPulley, _pSaddlePulley);

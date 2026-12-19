@@ -30,7 +30,8 @@ export interface BallEntity {
   lvx: number;
   lvy: number;
   lvz: number;
-  convS: number; // distance along 52° conveyor bed [0..CONVEYOR_LEN+hood]
+  convS: number; // ball-centre s on 62° bed; 0.205 deflector contact, 0.2336 paddle release
+  transferFree: boolean; // ballistic/chute after paddle release (19/12)
   chuteS: number; // distance along 180 mm S1 chute [0..0.180]
   restingTier: 0 | 1 | 2 | 3;
   mountainIdx: number;
@@ -103,7 +104,15 @@ export const TOTAL_BALLS = 300;
 export const FIXED_PHYSICS_DT = 1 / 120; // Deterministic 120 Hz substep (identical at 30/60/120 FPS)
 
 const CONV_VEC = CONVEYOR_HIGH_POS.clone().sub(CONVEYOR_LOW_POS);
-const CONV_LEN = CONV_VEC.length(); // ~0.1852 m
+export const CONV_LEN = CONV_VEC.length(); // 0.230 m, 62 deg
+// 19/12 deflector transfer (VA-CHAM-DINH-BANG.md / kiem-va-cham.py, 0.200 m/s).
+// NOT a bounce and NOT prototype evidence: paddle pushes the ball up the EVA comb,
+// centre margin over the chute lip is only +2.7 mm, friction/restitution unmeasured.
+const DEFL_CONTACT_S = 0.205; // centre z-57.7 y230.9
+const DEFL_RELEASE_S = 0.2336; // cleat face travelled 28.6 mm more; centre z-34.7 y259.9
+const CHUTE_LIP = { z: -0.0323, y: 0.2342 };
+const CHUTE_END_Z = 0.012;
+const CHUTE_TAN = Math.tan((14 * Math.PI) / 180);
 const CONV_DIR = CONV_VEC.clone().normalize();
 const CONV_NORMAL = new THREE.Vector3(0, -CONV_DIR.z, CONV_DIR.y).normalize();
 
@@ -273,6 +282,7 @@ export function createInitialSimState(): FanrocSimState {
       mountainIdx: -1,
       chutePlacedTimer: 0,
       jamWaitTimer: 0,
+      transferFree: false,
     });
   }
 
@@ -326,7 +336,7 @@ export function createInitialSimState(): FanrocSimState {
     alertTimer: 0,
     alert8Shown: false,
     alert10Shown: false,
-    reachMm: 265,
+    reachMm: 268,
     mountains,
     balls,
     score: { ...DEFAULT_SCORE },
@@ -377,7 +387,7 @@ export function resetRobotToStart(state: FanrocSimState) {
   state.standbyPenaltyCooldown = 0;
   state.alert8Shown = false;
   state.alert10Shown = false;
-  state.reachMm = 265;
+  state.reachMm = 268;
   state.score = { ...DEFAULT_SCORE };
   state.actionQueue = [];
 }
@@ -467,9 +477,9 @@ export function tryPlantFlag(state: FanrocSimState, hooks?: SimHooks): boolean {
   const flagRad = THREE.MathUtils.degToRad(flagDeg);
   const sinY = Math.sin(state.yaw);
   const cosY = Math.cos(state.yaw);
-  const tipLocalZ = 0.0675 + 0.282 * Math.cos(flagRad);
-  const tipLocalY = 0.375 + 0.282 * Math.sin(flagRad) - 0.072;
-  const tipLocalX = -0.125;
+  const tipLocalZ = 0.0675 + 0.274 * Math.cos(flagRad); // 274 arm (was 282)
+  const tipLocalY = 0.375 + 0.274 * Math.sin(flagRad) - 0.072;
+  const tipLocalX = -0.112; // flag pivot x-112 in robotHG1 (was -125)
   const tipX = state.x + tipLocalX * cosY + tipLocalZ * sinY;
   const tipZ = state.z - tipLocalX * sinY + tipLocalZ * cosY;
   const tipY = state.y + tipLocalY;
@@ -569,6 +579,13 @@ export function stepFanrocSimulation(
         state.s1TiltStep = Math.min(4, state.s1TiltStep + 1);
       }
     } else if (act === 's1_down') {
+      // 19/12: chute floor sweep hits throat balls at z>=95 and a pocket ball
+      // (past gate s132) would be lifted/spilled. Block stowing to 0 then.
+      const pocketBall = state.balls.some((b) => b.phase === 'chute' && b.chuteS > 0.132);
+      if (state.s1TiltStep === 1 && pocketBall) {
+        setSimAlert(state, 'Khóa liên động: Còn bóng trong túi máng — xả hết rồi mới thu máng!');
+        continue;
+      }
       if (state.s1TiltStep === 1 && state.s3GateOpen > 0.3) {
         state.s3GateOpen = 0;
       }
@@ -580,7 +597,9 @@ export function stepFanrocSimulation(
       const step = Number(act.slice(8));
       if (Number.isFinite(step) && step >= 0 && step <= 4) {
         if (step === 0) state.s3GateOpen = 0;
-        if (step > 0 && state.s4FlagStep >= 3) {
+        if (step === 0 && state.balls.some((bb) => bb.phase === 'chute' && bb.chuteS > 0.132)) {
+          setSimAlert(state, 'Khóa liên động: Còn bóng trong túi máng — xả hết rồi mới thu máng!');
+        } else if (step > 0 && state.s4FlagStep >= 3) {
           setSimAlert(state, 'Khóa liên động: Thu tay cờ (4) trước khi hạ máng S1!');
         } else {
           state.s1TiltStep = step;
@@ -908,19 +927,14 @@ export function stepFanrocSimulation(
   const flagDegCur = S4_FLAG_ANGLES_DEG[state.s4FlagStep] ?? 82;
   const flagReachMm =
     state.s4FlagStep >= 1
-      ? Math.round(132.5 + 67.5 + 282 * Math.cos(THREE.MathUtils.degToRad(flagDegCur)) + 17)
+      ? Math.round(132.5 + 67.5 + 274 * Math.cos(THREE.MathUtils.degToRad(flagDegCur)) + 17)
       : 265;
-  const chuteReachMm =
-    state.s1TiltStep === 1
-      ? 421
-      : state.s1TiltStep === 2
-        ? 406
-        : state.s1TiltStep === 3
-          ? 375
-          : state.s1TiltStep === 4
-            ? 371
-            : 265;
-  state.reachMm = Math.max(265, flagReachMm, chuteReachMm);
+  // Computed from the live angle (pivot z+110.5, chute 180, tail -132.5), not a
+  // hardcoded table. Base 268: EVA nose z+135 / stowed mouth z+135.6, not 265.
+  const chuteReachMm = Math.round(
+    132.5 + 110.5 + 180 * Math.cos(THREE.MathUtils.degToRad(state.curChuteAngleDeg))
+  );
+  state.reachMm = Math.max(268, flagReachMm, chuteReachMm);
 
   if (state.reachMm > 500 && !state.lastAlert) {
     setSimAlert(state, `CẢNH BÁO LUẬT: Vươn ${state.reachMm} mm > giới hạn 500 mm!`);
@@ -978,6 +992,7 @@ export function stepFanrocSimulation(
           }
           if (!pocketBlocked) {
             b.phase = 'conveyor';
+            b.transferFree = false;
             b.convS = 0.004;
             b.lx = THREE.MathUtils.clamp(b.lx, -0.076, 0.076);
             b.jamWaitTimer = 0;
@@ -1022,10 +1037,26 @@ export function stepFanrocSimulation(
       }
       localToWorld(state.x, state.y, state.z, sinY, cosY, b.lx, b.ly, b.lz, b);
     } else if (b.phase === 'conveyor') {
-      if (state.m3Spin > 0.15 && !state.beltSlipping) {
-        b.convS += CONVEYOR_SPEED_MPS * dt; // exact 0.164 m/s!
+      if (b.transferFree) {
+        // Ballistic from paddle release, then 14 deg catching chute, curtain, hopper.
+        b.lvy -= 9.81 * dt;
+        b.lz += b.lvz * dt;
+        b.ly += b.lvy * dt;
+        const chuteY = CHUTE_LIP.y - CHUTE_TAN * (b.lz - CHUTE_LIP.z) + 0.0206; // centre on chute
+        if (b.lz >= CHUTE_LIP.z && b.lz <= CHUTE_END_Z && b.ly <= chuteY) {
+          b.ly = chuteY; // lands ~z-29.6 y254.0 in the numeric model (+2.7 mm margin)
+          b.lvz += (5 / 7) * 9.81 * Math.sin((14 * Math.PI) / 180) * Math.cos((14 * Math.PI) / 180) * dt;
+          b.lvy = -CHUTE_TAN * b.lvz;
+        }
+        if (b.lz >= CHUTE_END_Z) {
+          b.lvz = Math.min(b.lvz, 0.14); // silicone curtain brakes the ball (unmeasured)
+          b.phase = 'hopper'; // gravity drop + stored-ball collisions take over
+          b.transferFree = false;
+        }
+      } else if (state.m3Spin > 0.15 && !state.beltSlipping) {
+        b.convS += CONVEYOR_SPEED_MPS * dt; // 0.200 m/s
       } else if (state.m3Spin < -0.15) {
-        b.convS -= CONVEYOR_SPEED_MPS * dt;
+        b.convS -= CONVEYOR_SPEED_MPS * dt; // U reverse also un-jams a ball held in the comb
         if (b.convS < 0) {
           b.phase = 'intake';
           b.lz = 0.038;
@@ -1033,30 +1064,26 @@ export function stepFanrocSimulation(
           localToWorld(state.x, state.y, state.z, sinY, cosY, b.lx, b.ly, b.lz, b);
           continue;
         }
-      } else {
-        // Space released mid-conveyor: ball stays supported inside 25 mm comb cleat pocket!
-        // If already arcing past top pulley (convS > CONV_LEN), gravity finishes drop into hopper!
-        if (b.convS > CONV_LEN) {
-          b.convS += 0.24 * dt;
-        }
       }
-
-      if (b.convS <= CONV_LEN) {
-        b.ly = CONVEYOR_LOW_POS.y + CONV_DIR.y * b.convS + CONV_NORMAL.y * 0.023;
-        b.lz = CONVEYOR_LOW_POS.z + CONV_DIR.z * b.convS + CONV_NORMAL.z * 0.023;
-      } else if (b.convS <= CONV_LEN + 0.055) {
-        const u = (b.convS - CONV_LEN) / 0.055;
-        b.ly = 0.212 + Math.sin(u * Math.PI) * 0.016 - u * 0.014;
-        b.lz = THREE.MathUtils.lerp(-0.08, -0.042, u);
-      } else {
-        // Drops LOW onto smooth 7.2° PET hopper floor (minimal bounce!)
-        b.phase = 'hopper';
-        b.lz = -0.042;
-        b.ly = 0.171 + (0.043 - b.lz) * slopeTan72 + BALL_RADIUS + 0.004;
-        b.lvz = 0.16;
-        b.lvy = -0.18;
-        // Stagger slightly off centerline so balls feed left/right around B18 divider
-        b.lvx = (b.id % 2 === 0 ? 1 : -1) * 0.03;
+      // Motor off mid-bed/mid-comb: ball stays in the paddle pocket / held in the
+      // deflector (real behaviour; do not force M3 harder if the prototype jams).
+      if (!b.transferFree && b.phase === 'conveyor') {
+        if (b.convS <= DEFL_CONTACT_S) {
+          b.ly = CONVEYOR_LOW_POS.y + CONV_DIR.y * b.convS + CONV_NORMAL.y * 0.021;
+          b.lz = CONVEYOR_LOW_POS.z + CONV_DIR.z * b.convS + CONV_NORMAL.z * 0.021;
+        } else if (b.convS < DEFL_RELEASE_S) {
+          // Centre constrained 20 mm from the straight EVA face: z-57.7 y230.9 -> z-34.7 y259.9
+          const u = (b.convS - DEFL_CONTACT_S) / (DEFL_RELEASE_S - DEFL_CONTACT_S);
+          b.lz = THREE.MathUtils.lerp(-0.0577, -0.0347, u);
+          b.ly = THREE.MathUtils.lerp(0.2309, 0.2599, u);
+        } else {
+          b.transferFree = true;
+          b.lz = -0.0347;
+          b.ly = 0.2599;
+          b.lvz = 0.193; // toward nose, numeric model
+          b.lvy = -0.096;
+          b.lvx = 0;
+        }
       }
       localToWorld(state.x, state.y, state.z, sinY, cosY, b.lx, b.ly, b.lz, b);
     } else if (b.phase === 'hopper') {
@@ -1080,23 +1107,25 @@ export function stepFanrocSimulation(
         else b.lvy = 0;
       }
 
-      // Rear wall (z=-0.099 -> ball center >= -0.079)
-      if (b.lz < -0.078) {
-        b.lz = -0.078;
+      // 19/12 floor z0..+108, B19 back plate n+47 (stored centres n>=67, rear row z+16)
+      if (b.lz < 0.012) {
+        b.lz = 0.012;
         if (b.lvz < 0) b.lvz = -b.lvz * 0.25;
       }
 
       // Side walls & Asymmetric 30°/45° funnel narrowing smoothly to ±0.048 (center ±0.028) at lz=+0.108
-      const funnelT = THREE.MathUtils.clamp((b.lz - -0.015) / (0.108 - -0.015), 0, 1);
-      const maxLatCenter = THREE.MathUtils.lerp(0.094, 0.028, funnelT);
+      // Real funnel: walls x+-115 at z+6 -> +-48 at z+80, throat +-48 (centre +-28)
+      const wallX =
+        b.lz <= 0.006 ? 0.115 : b.lz >= 0.08 ? 0.048 : 0.115 - ((b.lz - 0.006) / 0.074) * 0.067;
+      const maxLatCenter = wallX - BALL_RADIUS;
       if (Math.abs(b.lx) > maxLatCenter) {
         const sgn = Math.sign(b.lx);
         b.lx = sgn * maxLatCenter;
         b.lvx = -sgn * Math.max(0.02, Math.abs(b.lvx) * 0.2);
       }
 
-      // B18 Rounded-nose divider (lz ∈ [0.030, 0.074], half-width 0.004 + R=0.020 = 0.024)
-      if (b.lz >= 0.024 && b.lz <= 0.076 && Math.abs(b.lx) < 0.024) {
+      // B18 divider really z+76..+108 (nose z+76), half-width 0.004 + R 0.020
+      if (b.lz >= 0.070 && b.lz <= 0.108 && Math.abs(b.lx) < 0.024) {
         const pushX = b.lx >= 0 ? 0.024 : -0.024;
         b.lx = pushX;
         b.lvx = Math.sign(pushX) * 0.08;
@@ -1137,9 +1166,10 @@ export function stepFanrocSimulation(
         b.lvx *= Math.exp(-3.0 * dt);
         b.lx = THREE.MathUtils.clamp(b.lx, -0.028, 0.028);
 
-        // S3 Gate at s = 0.160 (20 mm from mouth -> stops ball centers cleanly at s = 0.140)
-        if (gateClosed && b.chuteS < 0.152 && b.chuteS >= 0.140) {
-          b.chuteS = 0.140;
+        // S3 Gate at s = 0.132 (48 mm pocket -> ball centres stop at s = 0.112;
+        // was stale s160/140). Balls already past the gate stay in the pocket.
+        if (gateClosed && b.chuteS < 0.132 && b.chuteS >= 0.112) {
+          b.chuteS = 0.112;
           b.lvz = 0;
         }
       }
@@ -1230,14 +1260,15 @@ export function stepFanrocSimulation(
   for (const b of internalBalls) {
     if (b.phase === 'chute') {
       b.lx = THREE.MathUtils.clamp(b.lx, -0.028, 0.028);
-      if (gateClosed && b.chuteS < 0.148 && b.chuteS > 0.140) b.chuteS = 0.140;
+      if (gateClosed && b.chuteS < 0.132 && b.chuteS > 0.112) b.chuteS = 0.112;
       b.lz = 0.1105 + b.chuteS * cosC + BALL_RADIUS * sinC;
       b.ly = 0.160 - b.chuteS * sinC + BALL_RADIUS * cosC;
     } else if (b.phase === 'hopper') {
-      const funnelT = THREE.MathUtils.clamp((b.lz - -0.015) / (0.108 - -0.015), 0, 1);
-      const maxLat = THREE.MathUtils.lerp(0.094, 0.028, funnelT);
+      const wallX2 =
+        b.lz <= 0.006 ? 0.115 : b.lz >= 0.08 ? 0.048 : 0.115 - ((b.lz - 0.006) / 0.074) * 0.067;
+      const maxLat = wallX2 - BALL_RADIUS;
       b.lx = THREE.MathUtils.clamp(b.lx, -maxLat, maxLat);
-      if (b.lz < -0.078) b.lz = -0.078;
+      if (b.lz < 0.012) b.lz = 0.012; // floor z0, B19 back plate
       const chuteOpenToHopper = state.s1TiltStep >= 1 && state.curChuteAngleDeg > 0;
       if (!chuteOpenToHopper && b.lz > 0.088) b.lz = 0.088;
     }
